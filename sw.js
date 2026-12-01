@@ -1,8 +1,8 @@
 // =============================================================================
-// ኮራ ስቶክ — የኦፍላይን መሸጎጫ (sw.js — v32 Clean Unified Build)
+// ኮራ ስቶክ — የኦፍላይን መሸጎጫ (sw.js — v33 Clean Unified Build)
 // =============================================================================
-const SHELL_CACHE = 'korastock-shell-v32';
-const CDN_CACHE = 'korastock-cdn-v32';
+const SHELL_CACHE = 'korastock-shell-v33';
+const CDN_CACHE = 'korastock-cdn-v33';
 
 const SHELL_ASSETS = [
   './',

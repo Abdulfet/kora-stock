@@ -267,6 +267,83 @@
     .mc-btn.c2 { border-color: var(--amber); background: var(--pill-am-bg); color: var(--amber-ink); }
     .mc-btn.c3 { border-color: var(--violet); background: rgba(168,85,247,0.18); color: var(--violet); }
 
+
+    /* ==================== Smart Focus Mode (Tally Safe Workspace) ==================== */
+    .shell.tally-focus .top-normal,
+    .shell.tally-focus .search-row,
+    .shell.tally-focus .subtabs,
+    .shell.tally-focus .bottom-nav { display: none !important; }
+    .top-tally-focus { display: none; align-items: center; gap: 6px; width: 100%; }
+    .shell.tally-focus .top-tally-focus { display: flex; }
+    .shell.tally-focus .topbar { padding: 6px 8px; margin-bottom: 6px; }
+    .shell.tally-focus .viewport { overflow: hidden; padding-bottom: 0; gap: 6px; }
+
+    /* Coca-Grade Tally Capsule, Top Action Row, Stretching Stage & Isolated Trigger */
+    .t-cap-bar { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .t-cap-nav { width: 32px; height: 38px; border-radius: 11px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--teal); font-size: 12px; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .t-cap-main { flex: 1; min-width: 0; height: 38px; padding: 0 12px; border-radius: 19px; border: 1.5px solid var(--border-strong); background: var(--surface); color: var(--text); font-size: 12px; font-weight: 900; display: flex; align-items: center; justify-content: space-between; gap: 6px; overflow: hidden; }
+    .t-cap-main.dir-out { border-color: rgba(239,68,68,0.55); }
+    .t-cap-main.dir-in, .t-cap-main.dir-free { border-color: rgba(16,185,129,0.55); }
+    .t-cap-main.dir-audit { border-color: rgba(14,165,233,0.55); }
+    .t-cap-txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+    .t-cap-badges { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; }
+    .t-cap-badge { font-family: ui-monospace, monospace; font-size: 11px; font-weight: 900; color: var(--teal-ink); background: var(--pill-teal-bg); padding: 2px 9px; border-radius: 10px; }
+    .t-cap-tk-pill { font-family: ui-monospace, monospace; font-size: 10px; font-weight: 900; color: var(--amber-ink); background: var(--pill-am-bg); border: 1px solid var(--amber); padding: 1px 6px; border-radius: 9px; display: inline-flex; align-items: center; gap: 3px; }
+    .t-cap-mult { height: 38px; min-width: 62px; padding: 0 11px; border-radius: 19px; border: 1.5px solid var(--teal); background: var(--seg-teal-bg); color: var(--teal-ink); font-family: ui-monospace, monospace; font-size: 12.5px; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+
+    .t-top-actions { display: grid; grid-template-columns: 0.78fr 0.78fr 0.82fr 1.62fr; gap: 5px; flex-shrink: 0; transition: opacity 0.16s ease; }
+    .t-top-actions.paused .t-lockable { opacity: 0.35; }
+    .t-act-btn { position: relative; height: 38px; border-radius: 11px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font-size: 11px; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; white-space: nowrap; touch-action: none; }
+    .t-act-btn > span { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 4px; }
+    .t-act-btn.commit { background: var(--seg-teal-bg); border: 1.5px solid var(--teal); color: var(--teal-ink); }
+    .t-act-btn.commit.ready-done { background: var(--emerald); border-color: var(--emerald); color: var(--btn-em-clr); box-shadow: 0 0 12px rgba(16,185,129,0.32); }
+    .t-hold-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0%; background: rgba(239,68,68,0.42); pointer-events: none; z-index: 0; }
+
+    .alert-box { padding: 6px 10px; border-radius: 10px; text-align: center; font-size: 11.5px; font-weight: 900; flex-shrink: 0; }
+    .alert-box.warn { background: var(--toast-warn-bg); border: 1px solid var(--toast-warn-brd); color: var(--toast-warn-clr); }
+    .alert-box.clickable { cursor: pointer; }
+    .alert-box.stop { background: var(--toast-ok-bg); border: 1px solid var(--toast-ok-brd); color: var(--toast-ok-clr); }
+    .alert-box.over { background: var(--pill-pr-bg); border: 1px solid var(--primary); color: var(--primary-ink); }
+
+    .shell.tally-focus .t-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; transition: border-color 0.25s ease, box-shadow 0.4s ease; }
+    .t-stage.glow-ok { border-color: var(--emerald); box-shadow: inset 0 0 22px rgba(16,185,129,0.2), 0 0 12px rgba(16,185,129,0.2); }
+    .t-stage.glow-batch { border-color: var(--amber); box-shadow: inset 0 0 24px rgba(245,158,11,0.25), 0 0 14px rgba(245,158,11,0.25); }
+    .t-stage.done { border-color: var(--emerald); }
+    .t-stage.near { border-color: var(--amber); }
+    .t-prog-track { width: 100%; height: 4px; background: rgba(148,163,184,0.2); flex-shrink: 0; }
+    .t-prog-fill { height: 100%; background: linear-gradient(90deg, var(--teal), var(--emerald)); transition: width 0.2s ease; }
+    .t-stage-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+    .t-visual { flex: 1; min-height: 0; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; justify-content: center; gap: 8px; }
+    .t-visual.tally-mode { justify-content: flex-start; }
+
+    .batch-summary { display: flex; align-items: center; justify-content: space-between; gap: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 6px 10px; }
+    .batch-chip { font-family: ui-monospace, monospace; font-size: 11px; font-weight: 900; color: var(--teal); }
+    .tally-breakdown { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; }
+    .tb-chip { font-family: ui-monospace, monospace; font-size: 10px; font-weight: 900; padding: 2px 8px; border-radius: 9px; background: var(--surface); border: 1px solid var(--border-strong); color: var(--muted); }
+    .tb-chip.cur { background: var(--seg-teal-bg); border-color: var(--teal); color: var(--teal-ink); }
+    .tb-chip.odd { background: var(--pill-am-bg); border-color: var(--amber); color: var(--amber-ink); }
+    .tally-row-5 { display: grid; grid-template-columns: repeat(5, 1fr) 44px; align-items: center; gap: 4px; padding: 4px 0; border-bottom: 1px dashed var(--border-strong); }
+    .tally-row-tot { font-family: ui-monospace, monospace; font-size: 10.5px; font-weight: 900; color: var(--muted); text-align: right; }
+    .t-grp { position: relative; width: 38px; height: 32px; margin: 0 auto; display: inline-flex; align-items: center; justify-content: center; }
+    .t-bar { width: 3.5px; height: 24px; background: var(--emerald); margin: 0 2px; border-radius: 2px; }
+    .t-bar.odd { background: var(--amber); }
+    .t-slash { position: absolute; width: 38px; height: 3.5px; background: var(--amber); border-radius: 2px; transform: rotate(-28deg); }
+
+    .cadence-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 10px; background: var(--surface-deep); border-top: 1px solid var(--border); font-size: 10.5px; font-weight: 800; flex-shrink: 0; }
+    .cadence-timer { font-family: ui-monospace, monospace; font-weight: 900; color: var(--teal); display: inline-flex; align-items: center; gap: 4px; }
+    .cadence-timer.fresh { color: var(--emerald); }
+    .cadence-timer.stale { color: var(--muted); }
+    .cadence-pills { display: flex; gap: 4px; }
+    .c-pill { padding: 2px 6px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border-strong); font-family: ui-monospace, monospace; font-size: 9.5px; color: var(--muted); }
+    .c-pill.fast { border-color: var(--amber); color: var(--amber-ink); background: var(--pill-am-bg); }
+
+    .t-trigger-wrap { flex-shrink: 0; padding: 2px 0 max(10px, env(safe-area-inset-bottom)); transition: opacity 0.16s ease, filter 0.16s ease; }
+    .t-trigger-wrap.paused { opacity: 0.34; filter: grayscale(0.75); }
+    .shell.tally-focus .tap-btn, .shell.tally-focus .sg-track, .shell.tally-focus .pp-btn, .shell.tally-focus .mc-btn { height: 68px; border-radius: 18px; }
+    .shell.tally-focus .sg-track { border-radius: 34px; }
+    .shell.tally-focus .sg-thumb { height: 56px; width: 74px; border-radius: 28px; }
+    .toast-undo { margin-left: 8px; background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: 8px; padding: 3px 9px; font-size: 11px; font-weight: 900; }
+
     /* ==================== Kora Live Grid Overlay ==================== */
     .kg-overlay { position: fixed; inset: 0; z-index: 150; background: #070b14; color: #f1f5f9; display: flex; flex-direction: column; }
     .kg-overlay.light { background: #ffffff; color: #0f172a; }
@@ -402,7 +479,7 @@
           <div id="drawerUserName" style="font-size:12.5px;font-weight:900;"></div>
           <div id="drawerUserRole" class="muted-sm" style="color:var(--teal);"></div>
         </div>
-        <span class="pill mono">v32</span>
+        <span class="pill mono">v33</span>
       </div>
       <button type="button" id="btnLogout" class="btn danger sm" onclick="Kora.ui.doLogout()"></button>
     </div>
@@ -412,14 +489,23 @@
   <div id="appShell" class="shell">
     <header class="topbar">
       <div class="top-row">
-        <button type="button" id="btnOpenDrawer" class="icon-btn" onclick="Kora.ui.openDrawer()"></button>
-        <div class="brand-box">
-          <span id="topBrand" class="brand-name"></span>
-          <span id="topSub" class="brand-sub"></span>
+        <div class="top-normal" style="display:flex;align-items:center;gap:6px;flex:1;min-width:0;">
+          <button type="button" id="btnOpenDrawer" class="icon-btn" onclick="Kora.ui.openDrawer()"></button>
+          <div class="brand-box">
+            <span id="topBrand" class="brand-name"></span>
+            <span id="topSub" class="brand-sub"></span>
+          </div>
+          <button type="button" id="syncPill" class="sync-pill" onclick="Kora.ui.syncNow()"></button>
+          <button type="button" id="btnPrivacyEye" class="icon-btn" onclick="Kora.ui.togglePrivacyBlur()"></button>
+          <button type="button" id="btnNotifBell" class="icon-btn" onclick="KoraTrade.openNotificationCenter()"></button>
         </div>
-        <button type="button" id="syncPill" class="sync-pill" onclick="Kora.ui.syncNow()"></button>
-        <button type="button" id="btnPrivacyEye" class="icon-btn" onclick="Kora.ui.togglePrivacyBlur()"></button>
-        <button type="button" id="btnNotifBell" class="icon-btn" onclick="KoraTrade.openNotificationCenter()"></button>
+        <div class="top-tally-focus">
+          <button type="button" id="btnTallyBackTop" class="icon-btn" onclick="Kora.ui.exitTallyFocus()"></button>
+          <button type="button" id="btnTallyVoiceTop" class="icon-btn" onclick="KoraOps.toggleVoice()"></button>
+          <button type="button" id="btnTallyPauseTop" class="icon-btn" onclick="KoraOps.togglePause()"></button>
+          <button type="button" id="btnTallyCfgTop" class="icon-btn" style="color:var(--teal);" onclick="KoraOps.openTallyCfg()"></button>
+          <div style="flex:1;"></div>
+        </div>
         <select id="branchScope" class="scope-sel" onchange="Kora.ui.changeBranchScope(this.value)"></select>
       </div>
       <div class="search-row">
@@ -502,6 +588,7 @@
     let pinRequireOwner = false;
     let sigState = { hasInk: false };
     let deferredInstall = null;
+    let lastNonTallyTab = 'dashboard';
 
     // -------------------------------------------------------------------------
     // Theme, Toast, Busy Guard & Icons
@@ -513,13 +600,25 @@
       if (m) m.setAttribute('content', th === 'light' ? '#f1f5f9' : '#060a12');
     }
 
-    function toast(msg, kind = '') {
+    function toast(msg, kind = '', undoCb = null) {
       document.querySelectorAll('.toast').forEach((e) => e.remove());
       const el = document.createElement('div');
       el.className = 'toast' + (kind ? ' ' + kind : '');
-      el.textContent = String(msg || '');
+      el.style.display = 'flex';
+      el.style.alignItems = 'center';
+      const sp = document.createElement('span');
+      sp.textContent = String(msg || '');
+      el.appendChild(sp);
+      if (typeof undoCb === 'function') {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'toast-undo';
+        b.textContent = K.t('undo');
+        b.onclick = () => { K.vib(14); el.remove(); undoCb(); };
+        el.appendChild(b);
+      }
       document.body.appendChild(el);
-      setTimeout(() => el.remove(), kind === 'err' ? 3200 : 2400);
+      setTimeout(() => el.remove(), undoCb ? 4500 : (kind === 'err' ? 3200 : 2400));
     }
 
     async function withBusy(btn, fn) {
@@ -983,7 +1082,20 @@
       bar.innerHTML = list.map((s) => `<button type="button" class="subtab ${K.state.activeSubTab[main] === s.k ? 'active' : ''}" onclick="Kora.ui.switchSubTab('${s.k}')">${K.esc(s.lbl)}</button>`).join('');
     }
 
+    function syncShellFocusMode() {
+      const isTally = K.state.activeMainTab === 'tally';
+      document.getElementById('appShell')?.classList.toggle('tally-focus', isTally);
+      const backBtn = document.getElementById('btnTallyBackTop');
+      if (backBtn) backBtn.innerHTML = K.ico('back', 'ic-sm');
+      if (!isTally) {
+        KoraOps?.stopCadenceTicker();
+      } else {
+        KoraOps?.syncTallyTopbar();
+      }
+    }
+
     function renderView() {
+      syncShellFocusMode();
       const root = document.getElementById('viewRoot');
       const main = K.state.activeMainTab;
       const sub = K.state.activeSubTab[main];
@@ -1004,9 +1116,18 @@
     function switchMainTab(tab) {
       if (!K.canAccessMainTab(tab)) return;
       K.vib(12);
+      if (tab === 'tally' && K.state.activeMainTab && K.state.activeMainTab !== 'tally') {
+        lastNonTallyTab = K.state.activeMainTab;
+      }
       K.state.activeMainTab = tab;
       K.saveState();
       renderBottomNav(); renderSubTabs(); renderDrawer(); renderView();
+    }
+
+    function exitTallyFocus() {
+      K.vib(14);
+      const dest = (lastNonTallyTab && lastNonTallyTab !== 'tally' && K.canAccessMainTab(lastNonTallyTab)) ? lastNonTallyTab : 'dashboard';
+      switchMainTab(dest);
     }
 
     function switchSubTab(sub) {
@@ -1044,7 +1165,7 @@
     K.ui = {
       toast, withBusy, openModal, closeModal, openPicker, closePicker, renderPickerList, selectPicker,
       verifyPin, closePinModal, confirmPinModal, initSigPad, clearSig, readSig,
-      renderAll, renderView, openDrawer, closeDrawer, switchMainTab, switchSubTab, openSetup,
+      renderAll, renderView, openDrawer, closeDrawer, switchMainTab, switchSubTab, openSetup, exitTallyFocus,
       setLoginMode, toggleEye, doLogin, doLogout,
       toggleTheme() {
         K.vib(14);
@@ -1113,7 +1234,7 @@
           if (!nw) return;
           nw.addEventListener('statechange', () => {
             if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-              document.getElementById('swUpdateTxt').textContent = K.L('አዲስ እትም (v32) ዝግጁ ነው', 'New version (v32) ready');
+              document.getElementById('swUpdateTxt').textContent = K.L('አዲስ እትም (v33) ዝግጁ ነው', 'New version (v33) ready');
               document.getElementById('swUpdateBar').classList.add('show');
             }
           });

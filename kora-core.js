@@ -7,7 +7,7 @@
   'use strict';
 
   const CONFIG = {
-    VERSION: 'v32',
+    VERSION: 'v33',
     SUPABASE_URL: 'https://dawnjbtjcpkxowxwucqm.supabase.co',
     SUPABASE_ANON_KEY: 'sb_publishable_Fm6k5BTjEScJbz-4p4SwJA_TGK8uPV6',
     NOTIFY_FUNCTION: 'kora-notify',
@@ -444,7 +444,7 @@
       loggedIn: false,
       activeUserId: 'u_owner',
       activeMainTab: 'dashboard',
-      activeSubTab: { dashboard: 'overview', trade: 'sales', warehouse: 'entry', tally: 'tickets', dispatch: 'orders' },
+      activeSubTab: { dashboard: 'overview', trade: 'sales', warehouse: 'entry', tally: 'free', dispatch: 'orders' },
       branchScope: 'all',
       stockPeriod: 'DAILY',
       categoryFilter: 'ALL',
@@ -546,7 +546,7 @@
       geoRadiusM: 250,
       analyticsCfg: { windowDays: 30, leadDays: 7, coverDays: 21 },
       tallyCfg: {
-        triggerMode: 'SWIPE', visualMode: 'BATCH10', carriers: 0, showTimer: true,
+        triggerMode: 'TAP', visualMode: 'BATCH10', carriers: 0, showTimer: true,
         cooldownMs: 500, autoPauseCall: true, voiceCallout: false, voiceMode: 'LOADS',
         voiceLang: 'am', voiceGender: 'male', voiceReadStyle: 'SHORT', voiceSpeed: 1.2, strongHaptics: true,
         camSensitivity: 26, camCooldownMs: 1100
