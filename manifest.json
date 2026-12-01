@@ -1,14 +1,14 @@
 {
-  "id": "/kora-stock/",
+  "id": "./",
   "name": "ኮራ ስቶክ · Kora Stock",
   "short_name": "ኮራ ስቶክ",
   "description": "ዘመናዊ የንግድ፣ የመጋዘን፣ የቆጠራ እና የማጓጓዣ አስተዳደር",
-  "start_url": "/kora-stock/",
-  "scope": "/kora-stock/",
+  "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#060a12",
-  "theme_color": "#0b1220",
+  "theme_color": "#060a12",
   "lang": "am",
   "icons": [
     {
