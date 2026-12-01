@@ -18,6 +18,10 @@
   let gridSearchOpen = false;
   let gridMenuOpen = false;
   let selectedColKey = null;
+  let dailySort = 'DOC';   // 'DOC' | 'TIME'
+  let zeroOnly = false;
+  let showActions = false;
+  let selectedRows = {};   // { rowId: rowObj }
 
   const undoStacks = { stock: [], finance: [] };
   const redoStacks = { stock: [], finance: [] };
@@ -28,7 +32,7 @@
   function getStyle() {
     const st = K.state.gridStyles;
     if (!st[gridDomain]) {
-      st[gridDomain] = { theme: 'auto', fontSize: 11, rowPad: 5, bold: true, italic: false, wrap: false, hideZero: false, paper: 'A4P', colWidths: {}, colStyles: {}, collapsedCats: {} };
+      st[gridDomain] = { theme: 'auto', fontSize: 11, rowPad: 5, bold: true, italic: false, wrap: false, hideZero: false, showSubtot: false, showSign: false, paper: 'MOBILE', colWidths: {}, colStyles: {}, collapsedCats: {} };
     }
     const cur = st[gridDomain];
     if (!cur.colWidths) cur.colWidths = {};
@@ -173,7 +177,46 @@
       const range = getDateRangeForTab(stockTab);
       const brLbl = br === 'all' ? K.t('allBranches') : br;
 
-      if (stockTab === 'history') {
+      if (stockTab === 'matrix') {
+        title = K.L('የቅርንጫፎች ክምችት ንጽጽር', 'Multi-Branch Stock Matrix');
+        subtitle = `${K.state.branches.length} ${K.L('ቅርንጫፎች', 'Branches')} · ${K.fmtDateDisplay(refDate)}`;
+        const brs = K.state.branches || [];
+        baseCols = [
+          { k: 'item', lbl: K.L('የዕቃ አይነት', 'Item'), w: 155, defAlign: 'left' },
+          ...brs.map((b, i) => ({ k: 'br_' + i, lbl: b.name, w: 82, defAlign: 'right' })),
+          { k: 'tot', lbl: K.L('ጠቅላላ', 'Total'), w: 78, defAlign: 'right' }
+        ];
+        const brSums = brs.map(() => 0);
+        let grandTot = 0;
+        const sorted = (K.state.inventory || []).slice()
+          .filter((it) => !q || `${it.name} ${it.category || ''} ${it.sku || ''} ${it.barcode || ''}`.toLowerCase().includes(q))
+          .sort((a, b) => (a.category || '').localeCompare(b.category || '') || K.compareItemsSmart(a.name, b.name, a.category || ''));
+
+        sorted.forEach((it) => {
+          const map = { item: it.name };
+          const numMap = {};
+          let rowSum = 0;
+          brs.forEach((b, i) => {
+            const v = K.getItemStock(it, b.name);
+            map['br_' + i] = K.fmtNum(v);
+            numMap['br_' + i] = v;
+            brSums[i] += v;
+            rowSum += v;
+          });
+          if (st.hideZero && rowSum <= 0) return;
+          map.tot = K.fmtNum(rowSum);
+          numMap.tot = rowSum;
+          grandTot += rowSum;
+          const minL = Number(it.minStock || 0) || lowLim;
+          rawRows.push({
+            rowId: 'it_' + it.id, inv: it, curQty: rowSum,
+            rowCls: rowSum <= 0 ? 'kg-zero' : (rowSum <= minL ? 'kg-low' : ''),
+            map, numMap
+          });
+        });
+        totalsMap = { item: `${K.L('ጠቅላላ', 'TOTAL')} (${rawRows.length})`, tot: K.fmtNum(grandTot) };
+        brs.forEach((_, i) => { totalsMap['br_' + i] = K.fmtNum(brSums[i]); });
+      } else if (stockTab === 'history') {
         title = K.L('ሙሉ ዕለታዊ ሌጀር', 'Full Stock Ledger');
         subtitle = `${brLbl} · ≤ ${K.fmtDateDisplay(refDate)}`;
         baseCols = [
@@ -192,11 +235,15 @@
           .filter((r) => {
             if (br !== 'all' && r.branch !== br) return false;
             if (refDate && r.date && r.date > refDate) return false;
+            if (zeroOnly && Number(r.endBal || 0) > 0) return false;
             if (q && !`${r.docNo} ${r.itemName} ${r.party} ${r.ref} ${r.branch} ${r.date}`.toLowerCase().includes(q)) return false;
             return true;
           })
           .slice()
-          .sort((a, b) => (a.date !== b.date ? String(a.date).localeCompare(String(b.date)) : K.docNumInt(a.docNo) - K.docNumInt(b.docNo)));
+          .sort((a, b) => {
+            if (dailySort === 'TIME') return String(a.date || '').localeCompare(String(b.date || '')) || String(a.id || '').localeCompare(String(b.id || ''));
+            return (a.date !== b.date ? String(a.date).localeCompare(String(b.date)) : K.docNumInt(a.docNo) - K.docNumInt(b.docNo));
+          });
 
         let prevDoc = '';
         list.forEach((r, idx) => {
@@ -210,6 +257,8 @@
           const inv = K.state.inventory.find((x) => K.sameId(x.id, r.itemId)) || null;
           rawRows.push({
             rowId: 'wl_' + r.id,
+            rawRec: r,
+            sameDoc: same,
             inv,
             curQty: Number(r.endBal || 0),
             rowCls: isV ? 'kg-void' : (r.type === 'IN' ? 'kg-in' : (r.type === 'ADJ' ? 'kg-adj' : (Number(r.endBal || 0) <= 0 ? 'kg-zero' : ''))),
@@ -288,7 +337,7 @@
           if (gi > 0) rawRows.push({ isBlank: true });
           const items = groups[cat].sort((a, b) => K.compareItemsSmart(a.inv.name, b.inv.name, cat));
           const collapsed = Boolean(st.collapsedCats[cat]);
-          rawRows.push({ isCat: true, cat, count: items.length, collapsed });
+          rawRows.push({ isCat: true, cat, count: items.length, collapsed, catIds: items.map((x) => 'it_' + x.inv.id) });
 
           let cOpen = 0, cIn = 0, cOut = 0, cAdj = 0, cBal = 0, prevLtz = null;
           items.forEach((x) => {
@@ -321,15 +370,17 @@
             });
           });
 
-          rawRows.push({
-            isSubtot: true,
-            map: {
-              item: `${K.L('ንዑስ ድምር', 'Subtotal')} (${items.length})`,
-              open: K.fmtNum(cOpen), in: `+${K.fmtNum(cIn)}`, out: `-${K.fmtNum(cOut)}`,
-              adj: cAdj !== 0 ? `${cAdj > 0 ? '+' : ''}${K.fmtNum(cAdj)}` : '0',
-              bal: K.fmtNum(cBal)
-            }
-          });
+          if (st.showSubtot) {
+            rawRows.push({
+              isSubtot: true,
+              map: {
+                item: `${K.L('ንዑስ ድምር', 'Subtotal')} (${items.length})`,
+                open: K.fmtNum(cOpen), in: `+${K.fmtNum(cIn)}`, out: `-${K.fmtNum(cOut)}`,
+                adj: cAdj !== 0 ? `${cAdj > 0 ? '+' : ''}${K.fmtNum(cAdj)}` : '0',
+                bal: K.fmtNum(cBal)
+              }
+            });
+          }
         });
 
         totalsMap = {
@@ -619,7 +670,9 @@
     const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
     const privCls = K.state.privacyBlur ? ' priv-blur' : '';
 
-    const colgroupHtml = `<colgroup><col style="width:32px;">${ds.cols.map((c) => `<col style="width:${Number(st.colWidths[c.k] || c.w)}px;">`).join('')}<col style="width:36px;"></colgroup>`;
+    const actColOn = showActions && gridDomain === 'stock';
+    const actColW = actColOn ? 68 : 36;
+    const colgroupHtml = `<colgroup><col style="width:32px;">${ds.cols.map((c) => `<col style="width:${Number(st.colWidths[c.k] || c.w)}px;">`).join('')}<col style="width:${actColW}px;"></colgroup>`;
     const letterRow = `<tr class="kg-letters"><th class="kg-rn" onclick="KoraGrid.selectCol(null)">#</th>${ds.cols.map((c, i) => `
       <th class="${selectedColKey === c.k ? 'col-sel' : ''}" onclick="KoraGrid.selectCol('${K.escJs(c.k)}')">
         ${letters[i] || (i + 1)}
@@ -636,7 +689,8 @@
       if (r.isBlank) return `<tr class="kg-blank"><td class="kg-rn"></td><td colspan="${ds.cols.length + 1}"></td></tr>`;
       rn++;
       if (r.isCat) {
-        return `<tr class="kg-cat" onclick="KoraGrid.toggleCat('${K.escJs(r.cat)}')"><td class="kg-rn">${rn}</td><td colspan="${ds.cols.length + 1}" style="padding:${st.rowPad}px 8px;font-size:${st.fontSize}px;">${r.collapsed ? '▸' : '▾'} ${K.esc(r.cat)} (${r.count})</td></tr>`;
+        const allCatSel = (r.catIds || []).length > 0 && r.catIds.every((id) => Boolean(selectedRows[id]));
+        return `<tr class="kg-cat ${allCatSel ? 'kg-sel' : ''}"><td class="kg-rn" onclick="KoraGrid.toggleCatSel('${K.escJs(r.cat)}')" title="${K.esc(K.L('ምድብ ምረጥ', 'Select Category'))}">${allCatSel ? '✓' : rn}</td><td colspan="${ds.cols.length + 1}" style="padding:${st.rowPad}px 8px;font-size:${st.fontSize}px;" onclick="KoraGrid.toggleCat('${K.escJs(r.cat)}')">${r.collapsed ? '▸' : '▾'} ${K.esc(r.cat)} (${r.count})</td></tr>`;
       }
       if (r.isSubtot) {
         return `<tr class="kg-subtot"><td class="kg-rn"></td>${ds.cols.map((c) => {
@@ -644,7 +698,29 @@
           return `<td style="padding:${Math.max(3, st.rowPad - 1)}px 7px;text-align:${ef.align};">${K.esc(r.map[c.k] ?? '')}</td>`;
         }).join('')}<td></td></tr>`;
       }
-      return `<tr class="${r.rowCls || ''}"><td class="kg-rn">${rn}</td>${ds.cols.map((c) => {
+      const isSel = Boolean(selectedRows[r.rowId]);
+      let actCell = '<td></td>';
+      if (actColOn) {
+        if (stockTab === 'history' && r.rawRec && !r.sameDoc) {
+          const rec = r.rawRec;
+          const isV = rec.status === 'void';
+          actCell = `<td style="text-align:center;padding:2px;" onclick="event.stopPropagation()">
+            <div style="display:inline-flex;gap:3px;">
+              ${isV && rec.type !== 'VOID' ? `<button type="button" class="icon-btn sm" style="width:24px;height:22px;color:var(--emerald);" onclick="KoraOps.toggleLedgerDocVoid('${K.escJs(rec.docNo)}','${K.escJs(rec.branch)}',false)">${K.ico('undo', 'ic-xs')}</button>` : ''}
+              ${!isV ? `<button type="button" class="icon-btn sm" style="width:24px;height:22px;" onclick="KoraOps.openEditDocModal('${K.escJs(rec.docNo)}','${K.escJs(rec.branch)}')">${K.ico('edit', 'ic-xs')}</button>` : ''}
+              ${K.isOwner() ? `<button type="button" class="icon-btn sm" style="width:24px;height:22px;color:var(--rose);" onclick="KoraOps.hardDeleteLedgerDoc('${K.escJs(rec.docNo)}','${K.escJs(rec.branch)}')">${K.ico('trash', 'ic-xs')}</button>` : ''}
+            </div>
+          </td>`;
+        } else if (stockTab !== 'history' && r.inv) {
+          actCell = `<td style="text-align:center;padding:2px;" onclick="event.stopPropagation()">
+            <div style="display:inline-flex;gap:3px;">
+              <button type="button" class="icon-btn sm" style="width:24px;height:22px;color:var(--teal);" onclick="KoraOps.openItemBinCard('${K.escJs(r.inv.id)}')" title="${K.esc(K.L('ታሪክ ካርድ', 'Bin Card'))}">${K.ico('clock', 'ic-xs')}</button>
+              <button type="button" class="icon-btn sm" style="width:24px;height:22px;" onclick="KoraAdmin.openItemModal('${K.escJs(r.inv.id)}')">${K.ico('edit', 'ic-xs')}</button>
+            </div>
+          </td>`;
+        }
+      }
+      return `<tr class="${r.rowCls || ''} ${isSel ? 'kg-sel' : ''}" onclick="KoraGrid.toggleRowSel('${K.escJs(r.rowId)}')"><td class="kg-rn">${isSel ? '✓' : rn}</td>${ds.cols.map((c) => {
         const ef = getEffectiveColStyle(c.k, c.defAlign);
         const editable = c.isCustom && (c.type === 'text' || c.type === 'number');
         const val = r.map[c.k] ?? '';
@@ -654,10 +730,10 @@
           `white-space:${st.wrap ? 'normal' : 'nowrap'}`,
           ef.color ? `color:${ef.color}` : '', ef.bg ? `background:${ef.bg}` : ''
         ].filter(Boolean).join(';');
-        const clickAttr = editable ? `onclick="KoraGrid.editCell('${K.escJs(r.rowId)}','${K.escJs(c.k)}','${K.escJs(c.lbl)}','${c.type}')"` : '';
+        const clickAttr = editable ? `onclick="event.stopPropagation();KoraGrid.editCell('${K.escJs(r.rowId)}','${K.escJs(c.k)}','${K.escJs(c.lbl)}','${c.type}')"` : '';
         const mask = c.isMoney ? privCls : '';
         return `<td class="${selectedColKey === c.k ? 'col-sel' : ''} ${editable ? 'kg-edit-cell' : ''}${mask}" style="${css}" ${clickAttr}>${K.esc(val)}</td>`;
-      }).join('')}<td></td></tr>`;
+      }).join('')}${actCell}</tr>`;
     }).join('') || `<tr><td colspan="${ds.cols.length + 2}" style="text-align:center;padding:30px;color:var(--muted);">${K.esc(K.t('noData'))}</td></tr>`;
 
     const totRow = `<tr class="kg-tot"><td class="kg-rn">Σ</td>${ds.cols.map((c) => {
@@ -669,7 +745,7 @@
     const bottomTabs = gridDomain === 'stock'
       ? [
           ['daily', K.t('pDaily')], ['weekly', K.t('pWeek')], ['last_week', K.t('pLastWeek')],
-          ['monthly', K.t('pMonth')], ['all', K.t('pAll')], ['history', K.L('ሙሉ ታሪክ', 'Full Log')]
+          ['monthly', K.t('pMonth')], ['all', K.t('pAll')], ['matrix', K.L('ቅርንጫፎች', 'Branches')], ['history', K.L('ሙሉ ታሪክ', 'Full Log')]
         ].map(([k, lbl]) => `<button type="button" class="kg-stab ${stockTab === k ? 'on' : ''}" onclick="KoraGrid.setTab('${k}')">${K.esc(lbl)}</button>`).join('')
       : [
           ['cashflow', K.L('ገቢ / ወጪ', 'Cashflow')],
@@ -685,7 +761,10 @@
         <button type="button" class="kg-mitem" onclick="KoraGrid.openViewsModal()"><span>${K.esc(K.L('የተቀመጡ እይታዎች', 'Saved Views'))}</span><b>${(K.state.gridViews || []).length}</b></button>
         <hr class="kg-msep">
         <button type="button" class="kg-mitem" onclick="KoraGrid.toggleTheme()"><span>${K.esc(isLight ? K.L('ጥቁር ገጽታ', 'Dark View') : K.L('ነጭ ገጽታ', 'Light View'))}</span>${K.ico(isLight ? 'moon' : 'sun', 'ic-xs')}</button>
+        ${gridDomain === 'stock' ? `<button type="button" class="kg-mitem" onclick="KoraGrid.toggleActionsCol()"><span>${K.esc(K.L('የማስተካከያ አምድ', 'Edit Actions Column'))}</span><b>${showActions ? '✓' : ''}</b></button>` : ''}
+        ${gridDomain === 'stock' && stockTab !== 'history' ? `<button type="button" class="kg-mitem" onclick="KoraGrid.toggleSubtotals()"><span>${K.esc(K.L('የምድብ ንዑስ ድምር', 'Category Subtotals'))}</span><b>${st.showSubtot ? '✓' : ''}</b></button>` : ''}
         <button type="button" class="kg-mitem" onclick="KoraGrid.toggleHideZero()"><span>${K.esc(K.L('ዜሮ ቀሪ ደብቅ', 'Hide Zero Rows'))}</span><b>${st.hideZero ? '✓' : ''}</b></button>
+        <button type="button" class="kg-mitem" onclick="KoraGrid.toggleSignLine()"><span>${K.esc(K.L('የፊርማ መስመር (PDF)', 'Signature Line'))}</span><b>${st.showSign ? '✓' : ''}</b></button>
         <button type="button" class="kg-mitem" onclick="KoraGrid.cyclePaper()"><span>${K.esc(K.L('የወረቀት መጠን', 'Paper Size'))}</span><b>${st.paper}</b></button>
         <hr class="kg-msep">
         <button type="button" class="kg-mitem" onclick="KoraGrid.exportPdf()"><span>${K.esc(K.L('PDF / ህትመት', 'Export PDF / Print'))}</span><b>PDF</b></button>
@@ -712,7 +791,10 @@
       ${gridSearchOpen ? `
         <div class="kg-searchbar">
           <input id="kgSearchInp" class="inp sm" value="${K.esc(gridSearch)}" placeholder="${K.esc(K.L('ዕቃ፣ ምድብ ወይም ሰነድ ፈልግ...', 'Search item, category, doc...'))}" oninput="KoraGrid.setQuery(this.value)">
-          <input type="date" class="inp sm mono" style="width:132px;" value="${K.esc(refDate)}" onchange="KoraGrid.setDate(this.value)">
+          <input type="date" class="inp sm mono" style="width:126px;" value="${K.esc(refDate)}" onchange="KoraGrid.setDate(this.value)">
+          ${gridDomain === 'stock' && stockTab === 'history' ? `
+            <button type="button" class="kg-ibtn ${dailySort === 'TIME' ? 'on' : ''}" style="width:auto;padding:0 7px;font-size:10px;font-weight:900;" onclick="KoraGrid.toggleDailySort()">${dailySort === 'DOC' ? '1-9' : K.ico('clock', 'ic-xs')}</button>
+            <button type="button" class="kg-ibtn ${zeroOnly ? 'on' : ''}" style="width:28px;font-weight:900;color:var(--amber);" onclick="KoraGrid.toggleZeroOnly()">0</button>` : ''}
         </div>` : ''}
       <div class="kg-fmtbar">
         <button type="button" class="kg-fbtn ${selStyle.bold ? 'on' : ''}" onclick="KoraGrid.toggleFmt('bold')"><b>B</b></button>
@@ -734,6 +816,15 @@
           <tfoot>${totRow}</tfoot>
         </table>
       </div>
+      ${Object.keys(selectedRows).length ? `
+        <div class="kg-pdf-bar">
+          <button type="button" class="btn muted sm" onclick="KoraGrid.clearSelection()">${K.esc(K.t('clear'))} (${Object.keys(selectedRows).length})</button>
+          <div style="display:flex;gap:5px;">
+            <button type="button" class="btn primary sm" onclick="KoraGrid.shareSelectedText()">${K.ico('send', 'ic-xs')}<span>${K.esc(K.L('ጽሑፍ', 'Text'))}</span></button>
+            <button type="button" class="btn teal sm" onclick="KoraGrid.exportSelectedPdf()">PDF</button>
+            <button type="button" class="btn emerald sm" onclick="KoraGrid.shareSelectedPdf()">${K.esc(K.t('share'))}</button>
+          </div>
+        </div>` : ''}
       <div class="kg-tabs">${bottomTabs}</div>`;
 
     bindResizers(ov, st);
@@ -783,7 +874,7 @@
     const headBg = isLight ? '#0f172a' : '#1e293b';
     const catBg = isLight ? '#d1fae5' : '#0f2e28';
     const catClr = isLight ? '#065f46' : '#5eead4';
-    const paperCss = st.paper === 'A4L' ? 'A4 landscape' : (st.paper === 'A5P' ? 'A5 portrait' : 'A4 portrait');
+    const paperCss = st.paper === 'MOBILE' ? '110mm 215mm' : (st.paper === 'A4L' ? 'A4 landscape' : (st.paper === 'A5P' ? 'A5 portrait' : 'A4 portrait'));
 
     const headCells = ds.cols.map((c) => {
       const ef = getEffectiveColStyle(c.k, c.defAlign);
@@ -834,6 +925,7 @@
         <div style="text-align:right;font-size:11px;opacity:0.85;">${K.esc(ds.subtitle)}</div>
       </div>
       <table><thead><tr>${headCells}</tr></thead><tbody>${bodyRows}</tbody><tfoot><tr>${footCells}</tr></tfoot></table>
+      ${st.showSign ? `<div style="display:flex;justify-content:space-between;margin-top:22px;font-size:11px;font-weight:800;"><span>${K.esc(K.L('ያዘጋጀው፦ ___________________', 'Prepared by: ___________________'))}</span><span>${K.esc(K.L('ያረጋገጠው፦ ___________________', 'Approved by: ___________________'))}</span></div>` : ''}
     </body></html>`;
   }
 
@@ -852,14 +944,14 @@
     if (!stage) return null;
     try {
       const isLand = st.paper === 'A4L';
-      const wPx = isLand ? 1050 : (st.paper === 'A5P' ? 560 : 760);
+      const wPx = st.paper === 'MOBILE' ? 420 : (isLand ? 1050 : (st.paper === 'A5P' ? 560 : 760));
       stage.style.width = wPx + 'px';
       const html = buildExactExportHtml(ds);
       const bodyOnly = html.split('<body>')[1]?.split('</body>')[0] || '';
       stage.innerHTML = `<div style="width:${wPx}px;padding:14px;background:${resolveLightGrid() ? '#fff' : '#0b111b'};color:${resolveLightGrid() ? '#0f172a' : '#f1f5f9'};font-family:system-ui,Arial,sans-serif;">${bodyOnly}</div>`;
       const canvas = await global.html2canvas(stage.firstElementChild, { scale: 1.6, useCORS: true });
       const { jsPDF } = global.jspdf;
-      const fmt = st.paper === 'A5P' ? 'a5' : 'a4';
+      const fmt = st.paper === 'MOBILE' ? [110, 215] : (st.paper === 'A5P' ? 'a5' : 'a4');
       const pdf = new jsPDF({ orientation: isLand ? 'l' : 'p', unit: 'mm', format: fmt });
       const pw = pdf.internal.pageSize.getWidth();
       const ph = pdf.internal.pageSize.getHeight();
@@ -905,13 +997,14 @@
       gridOpen = false;
       gridMenuOpen = false;
       selectedColKey = null;
+      selectedRows = {}; selectedRows = {};
       renderOverlay();
     },
     setTab(tab) {
       K.vib(12);
       if (gridDomain === 'stock') stockTab = tab;
       else finTab = tab;
-      selectedColKey = null;
+      selectedColKey = null; selectedRows = {};
       renderOverlay();
     },
     setDate(d) { refDate = d || K.todayEatIso(); renderOverlay(); },
@@ -963,10 +1056,10 @@
     toggleWrap() { snapshotStyle(); const st = getStyle(); st.wrap = !st.wrap; K.saveState(); renderOverlay(); },
     toggleTheme() { snapshotStyle(); const st = getStyle(); st.theme = resolveLightGrid() ? 'dark' : 'light'; gridMenuOpen = false; K.saveState(); renderOverlay(); },
     toggleHideZero() { snapshotStyle(); const st = getStyle(); st.hideZero = !st.hideZero; gridMenuOpen = false; K.saveState(); renderOverlay(); },
-    cyclePaper() { snapshotStyle(); const st = getStyle(); const p = ['A4P', 'A4L', 'A5P']; st.paper = p[(p.indexOf(st.paper || 'A4P') + 1) % 3]; K.saveState(); renderOverlay(); },
+    cyclePaper() { snapshotStyle(); const st = getStyle(); const p = ['MOBILE', 'A4P', 'A4L', 'A5P']; st.paper = p[(p.indexOf(st.paper || 'MOBILE') + 1) % p.length]; K.saveState(); renderOverlay(); },
     resetStyle() {
       snapshotStyle();
-      K.state.gridStyles[gridDomain] = { theme: 'auto', fontSize: 11, rowPad: 5, bold: true, italic: false, wrap: false, hideZero: false, paper: 'A4P', colWidths: {}, colStyles: {}, collapsedCats: {} };
+      K.state.gridStyles[gridDomain] = { theme: 'auto', fontSize: 11, rowPad: 5, bold: true, italic: false, wrap: false, hideZero: false, showSubtot: false, showSign: false, paper: 'MOBILE', colWidths: {}, colStyles: {}, collapsedCats: {} };
       K.state.gridHidden[gridDomain] = [];
       gridMenuOpen = false; selectedColKey = null;
       K.saveState(); renderOverlay();
@@ -1215,6 +1308,65 @@
       }
       if (blob) { downloadBlob(blob, fname); K.ui?.toast(K.t('savedOk'), 'ok'); }
       else this.exportCsv();
+    },
+
+    refresh() { if (gridOpen) renderOverlay(); },
+    toggleActionsCol() { showActions = !showActions; gridMenuOpen = false; K.vib(12); renderOverlay(); },
+    toggleSubtotals() { snapshotStyle(); const st = getStyle(); st.showSubtot = !st.showSubtot; gridMenuOpen = false; K.saveState(); renderOverlay(); },
+    toggleSignLine() { snapshotStyle(); const st = getStyle(); st.showSign = !st.showSign; gridMenuOpen = false; K.saveState(); renderOverlay(); },
+    toggleDailySort() { dailySort = dailySort === 'DOC' ? 'TIME' : 'DOC'; K.vib(12); renderOverlay(); },
+    toggleZeroOnly() { zeroOnly = !zeroOnly; K.vib(12); renderOverlay(); },
+    toggleRowSel(rowId) {
+      K.vib(12);
+      if (selectedRows[rowId]) delete selectedRows[rowId];
+      else selectedRows[rowId] = true;
+      renderOverlay();
+    },
+    toggleCatSel(cat) {
+      const ds = buildDataset();
+      const catRow = ds.rows.find((r) => r.isCat && r.cat === cat);
+      if (!catRow || !catRow.catIds?.length) return;
+      K.vib(14);
+      const allSel = catRow.catIds.every((id) => Boolean(selectedRows[id]));
+      catRow.catIds.forEach((id) => { if (allSel) delete selectedRows[id]; else selectedRows[id] = true; });
+      renderOverlay();
+    },
+    clearSelection() { selectedRows = {}; K.vib(12); renderOverlay(); },
+    buildSelectedDataset() {
+      const ds = buildDataset();
+      const ids = new Set(Object.keys(selectedRows));
+      if (!ids.size) return ds;
+      const filt = ds.rows.filter((r) => !r.isBlank && !r.isSubtot && !r.isCat && ids.has(r.rowId));
+      return { ...ds, rows: filt, title: `${ds.title} (${filt.length})` };
+    },
+    shareSelectedText() {
+      const ds = this.buildSelectedDataset();
+      if (gridDomain === 'stock' && stockTab === 'history') {
+        const recs = ds.rows.map((r) => r.rawRec).filter(Boolean);
+        KoraOps?.openTextShareModal(KoraOps.buildFormattedTextReport('daily', recs));
+      } else {
+        const items = ds.rows.map((r) => ({ name: r.inv?.name || r.map?.item || r.map?.desc || '-', bal: r.curQty ?? r.map?.bal ?? 0, unit: r.inv ? K.getUnitLabel(r.inv) : '' }));
+        KoraOps?.openTextShareModal(KoraOps.buildFormattedTextReport('stock', items));
+      }
+    },
+    async exportSelectedPdf() {
+      const ds = this.buildSelectedDataset();
+      K.ui?.toast(K.L('PDF በመዘጋጀት ላይ...', 'Generating PDF...'));
+      const blob = await generatePdfBlob(ds);
+      if (blob) { downloadBlob(blob, `KoraStock_Selected_${refDate}.pdf`); this.clearSelection(); K.ui?.toast(K.t('savedOk'), 'ok'); }
+      else this.exportPdf();
+    },
+    async shareSelectedPdf() {
+      const ds = this.buildSelectedDataset();
+      const blob = await generatePdfBlob(ds);
+      const fname = `KoraStock_Selected_${refDate}.pdf`;
+      if (blob && navigator.canShare) {
+        const file = new File([blob], fname, { type: 'application/pdf' });
+        if (navigator.canShare({ files: [file] })) {
+          try { await navigator.share({ title: ds.title, files: [file] }); this.clearSelection(); return; } catch {}
+        }
+      }
+      if (blob) { downloadBlob(blob, fname); this.clearSelection(); K.ui?.toast(K.t('savedOk'), 'ok'); }
     }
   };
 

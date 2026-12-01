@@ -7,7 +7,7 @@
   'use strict';
 
   const CONFIG = {
-    VERSION: 'v33',
+    VERSION: 'v35',
     SUPABASE_URL: 'https://dawnjbtjcpkxowxwucqm.supabase.co',
     SUPABASE_ANON_KEY: 'sb_publishable_Fm6k5BTjEScJbz-4p4SwJA_TGK8uPV6',
     NOTIFY_FUNCTION: 'kora-notify',
@@ -109,7 +109,7 @@
       gateOrgCode: 'የድርጅት ኮድ', gateUser: 'ተጠቃሚ ይምረጡ', gatePin: 'ፒን ኮድ',
       gateEnter: 'ግባ', gateErrPin: 'የተሳሳተ ፒን ወይም የድርጅት ኮድ',
       gateLocked: 'ብዙ የተሳሳተ ሙከራ — ለ10 ደቂቃ ተቆልፏል',
-      allBranches: 'ሁሉም ቅርንጫፎች', searchPh: 'ፈልግ... (32rx0.8 ➔ 32Ø×0.8)',
+      allBranches: 'ሁሉም ቅርንጫፎች', searchPh: 'ፈልግ... (ዕቃ፣ ኮድ፣ ደንበኛ)',
       syncBtn: (n) => `ላክ (${n})`, syncedOk: 'ሁሉም የኦፍላይን ሥራዎች ተልከዋል',
       offlineQueued: 'ኢንተርኔት የለም — ስልኩ ላይ ተቀምጧል',
       tDash: 'ዳሽቦርድ', tTrade: 'ግብይት', tWarehouse: 'መጋዘን', tTally: 'ቆጠራ', tDispatch: 'ማጓጓዣ',
@@ -178,7 +178,7 @@
       gateOrgCode: 'Organization Code', gateUser: 'Select User', gatePin: 'PIN Code',
       gateEnter: 'Sign In', gateErrPin: 'Invalid PIN or Organization Code',
       gateLocked: 'Too many failed attempts — locked for 10 minutes',
-      allBranches: 'All Branches', searchPh: 'Search... (32rx0.8 ➔ 32Ø×0.8)',
+      allBranches: 'All Branches', searchPh: 'Search... (item, code, party)',
       syncBtn: (n) => `Sync (${n})`, syncedOk: 'All offline operations synced',
       offlineQueued: 'Offline — queued safely on device',
       tDash: 'Dashboard', tTrade: 'Trade', tWarehouse: 'Warehouse', tTally: 'Tally', tDispatch: 'Dispatch',
@@ -449,6 +449,7 @@
       stockPeriod: 'DAILY',
       categoryFilter: 'ALL',
       vatRate: 15,
+      industry: 'general', // 'general' | 'retail' | 'fmcg' | 'metal'
       org: {
         code: 'KORA',
         amName: 'ኮራ ስቶክ', amTag: 'ዘመናዊ የንግድና የክምችት አስተዳደር',
@@ -458,7 +459,7 @@
         calendar: 'ET',
         vat: false, expiry: true, crossDock: true, counter: true,
         modDispatch: true, modTransfer: true, modGatePass: true, modShift: true, modSupplierForm: true,
-        autoDimSym: true, showPadField: true, showDriverField: true, showKgField: false, showNoteField: true
+        modMetal: false, autoDimSym: false, showPadField: true, showDriverField: true, showKgField: false, showNoteField: true
       },
       customForms: { sales: [], warehouse: [], purchase: [], customer: [], dispatch: [] },
       branches: [
@@ -519,6 +520,8 @@
       ],
       // Dedicated Cash/Credit Collection & Repayment Ledger (NEVER corrupts salesLedger or double-counts expenses!)
       cashLedger: [],
+      bankTransfers: [],
+      quotations: [],
       expensesLedger: [
         { id: 'ex_1', title: 'የመጋዘን ኪራይ', amount: 25000, bank: 'ንግድ ባንክ', branch: 'ዋና መጋዘን', date: todayEatIso(-10) }
       ],
@@ -560,7 +563,7 @@
       gridHidden: { stock: [], finance: [] },
       gridCellData: {},
       gridViews: [],
-      docCounters: { INV: 1001, PUR: 2001, DSP: 500, GP: 100, TRF: 100, ADJ: 100, CRD: 301 }
+      docCounters: { INV: 1001, QTN: 100, PUR: 2001, DSP: 500, GP: 100, TRF: 100, ADJ: 100, CRD: 301, BTF: 100 }
     };
   }
 
@@ -600,7 +603,7 @@
 
     // Ensure every array exists
     ['branches', 'racks', 'banks', 'users', 'suppliers', 'customers', 'inventory', 'warehouseLedger',
-     'salesLedger', 'purchasesLedger', 'creditLedger', 'cashLedger', 'expensesLedger', 'pendingApprovals',
+     'salesLedger', 'purchasesLedger', 'creditLedger', 'cashLedger', 'bankTransfers', 'quotations', 'expensesLedger', 'pendingApprovals',
      'pendingFinanceDeliveries', 'branchTransfers', 'gatePasses', 'shifts', 'dispatchOrders', 'fleet',
      'marketAds', 'channels', 'auditLogs', 'ftRefs', 'padVoids', 'damagedStock', 'handovers',
      'commissions', 'geoLogs', 'gridViews'].forEach((k) => {
@@ -846,6 +849,13 @@
         if (e.status === 'void') return;
         if (e.bank === b.name) outflow += Number(e.amount || 0);
       });
+      // 5. Internal Bank / Cash-Drawer Transfers
+      (state.bankTransfers || []).forEach((bt) => {
+        if (bt.status === 'void') return;
+        const amt = Number(bt.amount || 0);
+        if (bt.fromBank === b.name) outflow += amt;
+        if (bt.toBank === b.name) inflow += amt;
+      });
       const ending = round2(Number(b.opening || 0) + inflow - outflow);
       return { ...b, inflow: round2(inflow), outflow: round2(outflow), ending };
     });
@@ -883,6 +893,72 @@
     const key = `${br}|${norm}`;
     if (!state.binSlots[key]) state.binSlots[key] = [];
     if (!state.binSlots[key].some((id) => sameId(id, itemId))) state.binSlots[key].push(itemId);
+  }
+
+
+  function getSearchPlaceholder() {
+    if (state.cfg.modMetal || state.cfg.autoDimSym) {
+      return state.lang === 'en' ? 'Search... (item, code, 32rx0.8 ➔ 32Ø×0.8)' : 'ፈልግ... (ዕቃ፣ ኮድ፣ 32rx0.8 ➔ 32Ø×0.8)';
+    }
+    return t('searchPh');
+  }
+
+  function applyIndustryPreset(mode) {
+    state.industry = mode || 'general';
+    if (mode === 'metal') {
+      state.cfg.modMetal = true;
+      state.cfg.autoDimSym = true;
+      state.cfg.showKgField = true;
+      state.cfg.expiry = false;
+    } else if (mode === 'fmcg') {
+      state.cfg.modMetal = false;
+      state.cfg.autoDimSym = false;
+      state.cfg.showKgField = false;
+      state.cfg.expiry = true;
+    } else if (mode === 'retail') {
+      state.cfg.modMetal = false;
+      state.cfg.autoDimSym = false;
+      state.cfg.showKgField = false;
+      state.cfg.expiry = false;
+    } else {
+      state.cfg.modMetal = false;
+      state.cfg.autoDimSym = false;
+      state.cfg.showKgField = false;
+      state.cfg.expiry = true;
+    }
+    saveState();
+  }
+
+  function renderCustomFieldsHtml(section, values = {}, prefix = 'cf_') {
+    const fields = state.customForms?.[section] || [];
+    if (!fields.length) return '';
+    return `<div class="grid-2">${fields.map((f) => {
+      const val = values?.[f.id] ?? '';
+      const id = `${prefix}${f.id}`;
+      if (f.type === 'select' && Array.isArray(f.options) && f.options.length) {
+        return `<div><label class="lbl">${esc(f.label)}</label><select id="${esc(id)}" class="sel sm"><option value="">-</option>${f.options.map((o) => `<option value="${esc(o)}" ${val === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></div>`;
+      }
+      const tp = f.type === 'number' ? 'number' : (f.type === 'date' ? 'date' : 'text');
+      return `<div><label class="lbl">${esc(f.label)}</label><input id="${esc(id)}" type="${tp}" class="inp sm ${tp === 'number' ? 'mono' : ''}" value="${esc(val)}" placeholder="${esc(f.label)}"></div>`;
+    }).join('')}</div>`;
+  }
+
+  function readCustomFields(section, prefix = 'cf_') {
+    const fields = state.customForms?.[section] || [];
+    const out = {};
+    fields.forEach((f) => {
+      const el = document.getElementById(`${prefix}${f.id}`);
+      if (el && String(el.value || '').trim() !== '') out[f.id] = String(el.value).trim();
+    });
+    return out;
+  }
+
+  function formatCustomFieldsBadge(section, values) {
+    if (!values || typeof values !== 'object') return '';
+    const fields = state.customForms?.[section] || [];
+    const parts = [];
+    fields.forEach((f) => { if (values[f.id]) parts.push(`${f.label}: ${values[f.id]}`); });
+    return parts.join(' · ');
   }
 
   // ---------------------------------------------------------------------------
@@ -1321,7 +1397,8 @@
     storeAttachment, getAttachment,
     getItemStock, getReservedQty, getAvailableStock, computeWAC,
     getPeriodRange, computePeriodStockRows, computeBankMetrics, computeFinancialSummary,
-    syncBinZoneOnItemEdit,
+    syncBinZoneOnItemEdit, getSearchPlaceholder, applyIndustryPreset,
+    renderCustomFieldsHtml, readCustomFields, formatCustomFieldsBadge,
     api
   };
 })(window);
