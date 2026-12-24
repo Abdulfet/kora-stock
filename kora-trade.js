@@ -1,8 +1,13 @@
 // =============================================================================
-// ኮራ ስቶክ (Kora Stock v2.0) — Dashboard, Analytics, Trade & Notifications (kora-trade.js)
-// Covers: Dashboard Overview, Finance & Stock Previews, Smart Analytics,
-// Sales (Sub-unit, Floor/Credit Guards, Grouped Cards, Atomic Void, Partial Load),
-// Purchases (WAC, Supplier Costing), Credit (cashLedger, FT Dedup), Shifts & Bell.
+// ኮራ ስቶክ (Kora Stock v2.0 — v36) — Dashboard, Analytics, Trade, Proforma & Shifts
+// (kora-trade.js)
+// Covers:
+// • Dashboard Overview, Finance & Stock Previews, Bank Transfers, Smart Analytics
+// • Sales (Exact 0.01 Cent VAT/Payment Engine, Multi-Unit, Floor/Credit Guards,
+//   White-Paper Receipt Preview/Print, Atomic Multi-Line Void/Restore + cashLedger)
+// • Proforma / Quotations -> 1-Tap Sale Conversion + White-Paper PDF Print
+// • Purchases (Multi-Unit Engine, Exact Base-Unit WAC, Supplier Finance Costing)
+// • Credit (cashLedger Accounting, Global FT Deduplication) & Timestamp-Isolated Shifts
 // =============================================================================
 (function (global) {
   'use strict';
@@ -14,6 +19,7 @@
   let saleDraft = null;
   let purDraft = null;
   let finApproveDraft = null;
+  let proformaDraft = null;
 
   const isCreditMethod = (m) => m === K.I18N.am.creditMethod || m === K.I18N.en.creditMethod;
 
@@ -29,6 +35,16 @@
     return b && /^[0-9a-f-]{36}$/i.test(String(b.id || '')) ? b.id : null;
   }
 
+  // Exact integer-cent math helper (prevents floating-point 1-Birr rounding drift)
+  function toCents(v) { return Math.round((Number(v || 0) + Number.EPSILON) * 100); }
+  function fromCents(c) { return Math.round(Number(c || 0)) / 100; }
+
+  function fmtSignedFlow(val, sign) {
+    const n = K.round2(val || 0);
+    if (n <= 0) return '0';
+    return `${sign}${K.fmtNum(n)}`;
+  }
+
   // ---------------------------------------------------------------------------
   // 1. Actionable Notifications Engine (Branch & Permission Scoped)
   // ---------------------------------------------------------------------------
@@ -38,7 +54,6 @@
     const effBr = (me?.branch && me.branch !== 'all') ? me.branch : br;
     const matchBr = (b) => effBr === 'all' || !b || b === effBr;
 
-    // Pending / Partial Sales Loads grouped by invNo (only lines matching branch)
     const loadMap = new Map();
     (K.state.salesLedger || []).forEach((s) => {
       if (s.status !== 'valid') return;
@@ -176,7 +191,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 2. Dashboard (Overview, Finance Preview, Stock Preview, Smart Analytics)
+  // 2. Dashboard (Overview, Finance Preview + Bank Transfers, Stock, Analytics)
   // ---------------------------------------------------------------------------
   function renderDashboard(sub, root) {
     const br = K.state.branchScope;
@@ -185,17 +200,19 @@
 
     if (sub === 'fin') {
       const f = K.computeFinancialSummary(br);
+      const negProfStyle = f.netProfit < 0 ? 'color:var(--rose);' : '';
       root.innerHTML = `
         <div class="card-row">
           <b>${K.esc(K.t('sFinReport'))} · ${K.esc(br === 'all' ? K.t('allBranches') : br)}</b>
-          <div style="display:flex;gap:5px;">
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            ${K.hasPerm('banks') && K.state.banks.length >= 2 ? `<button type="button" class="btn muted sm" onclick="KoraTrade.openBankTransferModal()">⇄ ${K.esc(K.L('የባንክ ዝውውር', 'Transfer'))}</button>` : ''}
             <button type="button" class="btn teal sm" onclick="KoraGrid.open('finance','cashflow')">${K.ico('table', 'ic-xs')}<span>${K.esc(K.t('openGrid'))}</span></button>
-            ${K.hasPerm('profit') ? `<button type="button" class="btn primary sm" onclick="KoraGrid.open('finance','pnl')">P&L</button>` : ''}
+            ${K.hasPerm('profit') ? `<button type="button" class="btn primary sm" onclick="KoraGrid.open('finance','pnl')">${K.esc(K.L('ትርፍ / ኪሳራ', 'P&L'))}</button>` : ''}
           </div>
         </div>
         <div class="kpi-grid">
           <div class="kpi teal"><span class="kpi-lbl">${K.esc(K.t('cashVal'))}</span><span class="kpi-val${priv}">${K.hasPerm('banks') ? K.esc(K.fmtMoney(f.cashEnd)) : K.esc(K.t('hiddenVal'))}</span></div>
-          <div class="kpi emerald"><span class="kpi-lbl">${K.esc(K.t('netProfit'))}</span><span class="kpi-val${priv}">${K.hasPerm('profit') ? K.esc(K.fmtMoney(f.netProfit)) : K.esc(K.t('hiddenVal'))}</span></div>
+          <div class="kpi ${f.netProfit < 0 ? 'rose' : 'emerald'}"><span class="kpi-lbl">${K.esc(K.t('netProfit'))}</span><span class="kpi-val${priv}" style="${negProfStyle}">${K.hasPerm('profit') ? K.esc(K.fmtMoney(f.netProfit)) : K.esc(K.t('hiddenVal'))}</span></div>
           <div class="kpi primary"><span class="kpi-lbl">${K.esc(K.t('receivable'))}</span><span class="kpi-val${priv}">${K.esc(K.fmtMoney(f.recTot))}</span></div>
           <div class="kpi rose"><span class="kpi-lbl">${K.esc(K.t('payable'))}</span><span class="kpi-val${priv}">${K.hasPerm('banks') ? K.esc(K.fmtMoney(f.payTot)) : K.esc(K.t('hiddenVal'))}</span></div>
         </div>
@@ -210,8 +227,8 @@
                     <tr>
                       <td><b>${K.esc(b.name)}</b><div class="muted-sm mono">${K.esc(b.acc || '-')}</div></td>
                       <td class="num${priv}">${K.fmtNum(b.opening)}</td>
-                      <td class="num${priv}" style="color:var(--emerald);">+${K.fmtNum(b.inflow)}</td>
-                      <td class="num${priv}" style="color:var(--rose);">-${K.fmtNum(b.outflow)}</td>
+                      <td class="num${priv}" style="color:${b.inflow > 0 ? 'var(--emerald)' : 'var(--muted)'};">${fmtSignedFlow(b.inflow, '+')}</td>
+                      <td class="num${priv}" style="color:${b.outflow > 0 ? 'var(--rose)' : 'var(--muted)'};">${fmtSignedFlow(b.outflow, '-')}</td>
                       <td class="num${priv}" style="font-weight:900;color:var(--teal);">${K.esc(K.fmtMoney(b.ending))}</td>
                     </tr>`).join('')}
                 </tbody>
@@ -237,6 +254,7 @@
     const canBanks = K.hasPerm('banks');
     const canCost = K.hasPerm('costPrice');
     const canProfit = K.hasPerm('profit');
+    const negProfStyle = f.netProfit < 0 ? 'color:var(--rose);' : '';
 
     root.innerHTML = `
       <div class="kpi-grid">
@@ -247,14 +265,16 @@
         <div class="kpi primary">
           <span class="kpi-lbl">${K.esc(K.t('stockVal'))}</span>
           <span class="kpi-val${priv}">${canCost ? K.esc(K.fmtMoney(f.stockCost)) : `${K.fmtNum(f.stockUnits)}`}</span>
+          <span class="muted-sm">${K.fmtNum(f.stockUnits)} ${K.esc(K.L('ፍሬ', 'units'))} · ${K.state.inventory.length} ${K.esc(K.L('ዓይነት', 'SKUs'))}</span>
         </div>
-        <div class="kpi emerald">
+        <div class="kpi ${f.netProfit < 0 ? 'rose' : 'emerald'}">
           <span class="kpi-lbl">${K.esc(K.t('netProfit'))}</span>
-          <span class="kpi-val${priv}">${canProfit ? K.esc(K.fmtMoney(f.netProfit)) : K.esc(K.t('hiddenVal'))}</span>
+          <span class="kpi-val${priv}" style="${negProfStyle}">${canProfit ? K.esc(K.fmtMoney(f.netProfit)) : K.esc(K.t('hiddenVal'))}</span>
         </div>
         <div class="kpi amber">
           <span class="kpi-lbl">${K.esc(K.t('netWorth'))}</span>
           <span class="kpi-val${priv}">${(canBanks && canCost && canProfit) ? K.esc(K.fmtMoney(f.netWorth)) : K.esc(K.t('hiddenVal'))}</span>
+          ${canBanks ? `<span class="muted-sm${priv}">${K.esc(K.L('ተሰብሳቢ', 'Rec'))} +${K.fmtNum(f.recTot)} / ${K.esc(K.L('ተከፋይ', 'Pay'))} -${K.fmtNum(f.payTot)}</span>` : ''}
         </div>
       </div>
 
@@ -298,14 +318,50 @@
                   <tr>
                     <td><b>${K.esc(b.name)}</b></td>
                     <td class="num${priv}">${K.fmtNum(b.opening)}</td>
-                    <td class="num${priv}" style="color:var(--emerald);">+${K.fmtNum(b.inflow)}</td>
-                    <td class="num${priv}" style="color:var(--rose);">-${K.fmtNum(b.outflow)}</td>
+                    <td class="num${priv}" style="color:${b.inflow > 0 ? 'var(--emerald)' : 'var(--muted)'};">${fmtSignedFlow(b.inflow, '+')}</td>
+                    <td class="num${priv}" style="color:${b.outflow > 0 ? 'var(--rose)' : 'var(--muted)'};">${fmtSignedFlow(b.outflow, '-')}</td>
                     <td class="num${priv}" style="font-weight:900;">${K.esc(K.fmtMoney(b.ending))}</td>
                   </tr>`).join('')}
               </tbody>
             </table>
           </div>
         </div>` : ''}`;
+  }
+
+  function openBankTransferModal() {
+    if (!K.hasPerm('banks')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
+    if ((K.state.banks || []).length < 2) { K.ui?.toast(K.L('ቢያንስ 2 ባንክ/ካዝና ያስፈልጋል', 'Need at least 2 accounts'), 'warn'); return; }
+    K.ui?.openModal(K.L('የባንክ / ካዝና ዝውውር', 'Internal Account Transfer'), `
+      <div class="sub-card">
+        <div class="grid-2">
+          <div><label class="lbl">${K.esc(K.L('ከ (ወጪ)', 'From'))}</label><select id="btFrom" class="sel sm">${K.state.banks.map((b, i) => `<option value="${K.esc(b.name)}" ${i === 0 ? 'selected' : ''}>${K.esc(b.name)}</option>`).join('')}</select></div>
+          <div><label class="lbl">${K.esc(K.L('ወደ (ገቢ)', 'To'))}</label><select id="btTo" class="sel sm">${K.state.banks.map((b, i) => `<option value="${K.esc(b.name)}" ${i === 1 ? 'selected' : ''}>${K.esc(b.name)}</option>`).join('')}</select></div>
+        </div>
+        <label class="lbl">${K.esc(K.L('መጠን', 'Amount'))}</label>
+        <input id="btAmt" type="number" min="1" step="any" class="inp sm mono" placeholder="0">
+        <input id="btNote" class="inp sm" placeholder="${K.esc(K.t('notePh'))}">
+      </div>`, `
+      <button type="button" class="btn muted" onclick="Kora.ui.closeModal()">${K.esc(K.t('cancel'))}</button>
+      <button type="button" class="btn teal" onclick="KoraTrade.saveBankTransfer()">${K.esc(K.t('confirm'))}</button>`);
+  }
+
+  function saveBankTransfer() {
+    if (!K.hasPerm('banks')) return;
+    const fromBank = document.getElementById('btFrom')?.value || '';
+    const toBank = document.getElementById('btTo')?.value || '';
+    const amount = K.round2(Math.max(0, Number(document.getElementById('btAmt')?.value || 0)));
+    const note = (document.getElementById('btNote')?.value || '').trim();
+    if (!fromBank || !toBank || fromBank === toBank || amount <= 0) {
+      K.ui?.toast(K.L('ሁለት የተለያዩ ሂሳቦች እና ትክክለኛ መጠን ያስገቡ', 'Select two different accounts and valid amount'), 'err');
+      return;
+    }
+    const docNo = K.nextDocSeq('BTF');
+    K.state.bankTransfers.unshift({
+      id: 'bt_' + Date.now(), docNo, fromBank, toBank, amount, note,
+      status: 'valid', date: K.todayEatIso(), createdTs: Date.now(), by: K.curUser().name
+    });
+    K.logAudit('BANK_TRANSFER', docNo, `${fromBank} ➔ ${toBank}: ${K.fmtMoney(amount)}`);
+    K.saveState(); K.ui?.closeModal(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
 
   function renderStockSummaryView(root) {
@@ -345,7 +401,7 @@
                   <tr class="${cls}" onclick="KoraAdmin.openItemModal('${K.escJs(r.id)}')">
                     <td>
                       <b>${K.esc(r.name)}</b>
-                      <div class="muted-sm">${K.esc(r.category)} · ${K.esc(r.zoneCode || '-')}${r.resQty > 0 ? ` · 🔒${K.fmtNum(r.resQty)}` : ''}</div>
+                      <div class="muted-sm">${K.esc(r.category)} · ${K.esc(r.zoneCode || '-')}${r.resQty > 0 ? ` · ${K.L('የተያዘ', 'Res')}:${K.fmtNum(r.resQty)}` : ''}</div>
                     </td>
                     <td class="num">${K.fmtNum(r.openQ)}</td>
                     <td class="num" style="color:var(--emerald);">${r.inQ > 0 ? '+' + K.fmtNum(r.inQ) : '0'}</td>
@@ -546,7 +602,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 4. Trade Views (Grouped Sales, Purchases, Credit, Cashier Shifts)
+  // 4. Trade Views (Grouped Sales + Proforma + White Receipt, Purchases, Credit, Shifts)
   // ---------------------------------------------------------------------------
   function renderTrade(sub, root) {
     const br = K.state.branchScope;
@@ -554,7 +610,6 @@
     const priv = K.state.privacyBlur ? ' priv-blur' : '';
 
     if (sub === 'sales') {
-      // Group multi-line invoices by invNo so each invoice renders as 1 crisp card!
       const grpMap = new Map();
       (K.state.salesLedger || []).slice().reverse().forEach((s) => {
         if (br !== 'all' && s.branch !== br) return;
@@ -576,10 +631,14 @@
         const itemsTxt = g.lines.map((l) => l.itemName).join(' ');
         return `${g.invNo} ${g.branchDoc || ''} ${g.customer} ${itemsTxt}`.toLowerCase().includes(q);
       });
+      const qtnCnt = (K.state.quotations || []).filter((x) => !x.converted).length;
 
       root.innerHTML = `
         <div class="card-row">
-          <button type="button" class="btn teal sm" onclick="KoraTrade.openSaleModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.t('newSale'))}</span></button>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button type="button" class="btn teal sm" onclick="KoraTrade.openSaleModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.t('newSale'))}</span></button>
+            <button type="button" class="btn muted sm" onclick="KoraTrade.openProformaCenter()">${K.ico('form', 'ic-xs')}<span>${K.esc(K.L('ፕሮፎርማ', 'Proforma'))}${qtnCnt ? ` (${qtnCnt})` : ''}</span></button>
+          </div>
           <span class="pill">${K.fmtNum(list.length)}</span>
         </div>
         <div class="cards-grid">
@@ -606,6 +665,7 @@
                 <div style="display:flex;gap:5px;flex-wrap:wrap;">
                   ${hasPend ? `<button type="button" class="btn teal sm" onclick="KoraTrade.openLoadSaleModal('${K.escJs(g.invNo)}')">${K.esc(K.t('loadNow'))}</button>` : ''}
                   ${hasPend ? `<button type="button" class="btn muted sm" onclick="KoraTrade.queueSaleToTally('${K.escJs(g.invNo)}')">${K.ico('tally', 'ic-xs')}</button>` : ''}
+                  <button type="button" class="btn muted sm" onclick="KoraTrade.openSaleReceiptModal('${K.escJs(g.invNo)}')" title="${K.esc(K.L('ደረሰኝ / PDF', 'Receipt / PDF'))}">${K.ico('printer', 'ic-xs')}</button>
                   ${K.hasPerm('editVoid') ? `<button type="button" class="btn sm ${isV ? 'primary' : 'danger'}" onclick="KoraTrade.toggleSaleVoid('${K.escJs(g.invNo)}')">${K.esc(isV ? K.t('unvoidWord') : K.t('voidWord'))}</button>` : ''}
                 </div>
               </div>`;
@@ -666,7 +726,7 @@
       return;
     }
 
-    // Credit Tab (Respects branchScope & hides payable if !banks)
+    // Credit Tab
     const canBanks = K.hasPerm('banks');
     const canCollect = canBanks || K.hasPerm('pay') || K.hasPerm('sellPrice');
     const today = K.todayEatIso();
@@ -719,9 +779,234 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 5. Sales Modal (Sub-Unit 4-Decimal, No Keyboard Drop, Stacked PIN Override)
+  // 4B. White-Paper Receipt Preview & Print (Always Crisp White Paper!)
+  // ---------------------------------------------------------------------------
+  function buildSaleReceiptHtml(invNo) {
+    const lines = (K.state.salesLedger || []).filter((s) => s.invNo === invNo);
+    if (!lines.length) return '';
+    const h = lines[0];
+    const sub = K.round2(lines.reduce((a, l) => a + (Number(l.total || 0) - Number(l.vatAmt || 0)), 0));
+    const vat = K.round2(lines.reduce((a, l) => a + Number(l.vatAmt || 0), 0));
+    const grand = K.round2(lines.reduce((a, l) => a + Number(l.total || 0), 0));
+    const pays = lines.flatMap((l) => l.payments || []);
+    return `
+      <div style="background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;border-radius:10px;padding:14px;font-family:system-ui,Arial,sans-serif;">
+        <div style="text-align:center;border-bottom:1.5px dashed #94a3b8;padding-bottom:8px;margin-bottom:8px;">
+          <div style="font-size:16px;font-weight:900;color:#0f172a;">${K.esc(K.getOrgName())}</div>
+          <div style="font-size:11px;color:#475569;">${K.esc(K.L('የሽያጭ ደረሰኝ', 'SALES RECEIPT'))}</div>
+        </div>
+        <div style="font-size:11.5px;color:#334155;display:flex;justify-content:space-between;margin-bottom:4px;">
+          <span><b>${K.esc(K.t('docNo'))}:</b> ${K.esc(invNo)}</span>
+          <span>${K.esc(K.fmtDateDisplay(h.date))}</span>
+        </div>
+        <div style="font-size:11.5px;color:#334155;margin-bottom:8px;">
+          <b>${K.esc(K.t('customer'))}:</b> ${K.esc(h.customer || '-')} · ${K.esc(h.branch || '')}
+        </div>
+        <table style="width:100%;border-collapse:collapse;font-size:11.5px;color:#0f172a;">
+          <thead>
+            <tr style="border-top:1px solid #94a3b8;border-bottom:1px solid #94a3b8;background:#f8fafc;">
+              <th style="text-align:left;padding:5px 4px;color:#0f172a;">${K.esc(K.L('ዕቃ', 'Item'))}</th>
+              <th style="text-align:right;padding:5px 4px;color:#0f172a;">${K.esc(K.t('qty'))}</th>
+              <th style="text-align:right;padding:5px 4px;color:#0f172a;">${K.esc(K.L('ድምር', 'Amount'))}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${lines.map((l) => `
+              <tr style="border-bottom:1px dashed #cbd5e1;">
+                <td style="padding:5px 4px;color:#0f172a;">${K.esc(l.itemName)}</td>
+                <td style="text-align:right;padding:5px 4px;color:#0f172a;font-family:monospace;">${K.fmtNum(l.qty)} ${K.esc(l.unit)}</td>
+                <td style="text-align:right;padding:5px 4px;color:#0f172a;font-family:monospace;">${K.fmtNum(l.total)}</td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+        <div style="margin-top:8px;border-top:1.5px solid #0f172a;padding-top:6px;font-size:12px;color:#0f172a;">
+          ${vat > 0 ? `<div style="display:flex;justify-content:space-between;"><span>${K.esc(K.L('ንዑስ ድምር', 'Subtotal'))}</span><span style="font-family:monospace;">${K.esc(K.fmtMoney(sub))}</span></div>` : ''}
+          ${vat > 0 ? `<div style="display:flex;justify-content:space-between;"><span>VAT (${K.state.vatRate || 15}%)</span><span style="font-family:monospace;">${K.esc(K.fmtMoney(vat))}</span></div>` : ''}
+          <div style="display:flex;justify-content:space-between;font-weight:900;font-size:14px;margin-top:2px;">
+            <span>${K.esc(K.L('ጠቅላላ ድምር', 'Grand Total'))}</span>
+            <span style="font-family:monospace;">${K.esc(K.fmtMoney(grand))}</span>
+          </div>
+          ${pays.length ? `<div style="font-size:10.5px;color:#475569;margin-top:5px;">${K.esc(K.t('splitPay'))}: ${K.esc(pays.map((p) => `${p.method} ${K.fmtNum(p.amount)}`).join(' · '))}</div>` : ''}
+        </div>
+      </div>`;
+  }
+
+  function openSaleReceiptModal(invNo) {
+    const html = buildSaleReceiptHtml(invNo);
+    if (!html) return;
+    K.ui?.openModal(`${K.L('ደረሰኝ', 'Receipt')} · ${invNo}`, html, `
+      <button type="button" class="btn muted" onclick="Kora.ui.closeModal()">${K.esc(K.t('close'))}</button>
+      <button type="button" class="btn teal" onclick="KoraTrade.printSaleReceipt('${K.escJs(invNo)}')">${K.ico('printer', 'ic-xs')}<span>${K.esc(K.t('print'))}</span></button>`);
+  }
+
+  function printSaleReceipt(invNo) {
+    const html = buildSaleReceiptHtml(invNo);
+    if (!html) return;
+    const w = window.open('', '_blank');
+    if (!w) { K.ui?.toast(K.L('Popup ተዘግቷል', 'Popup blocked'), 'warn'); return; }
+    w.document.open();
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${K.esc(invNo)}</title><style>body{margin:16px;background:#fff;color:#0f172a;}</style></head><body>${html}<script>window.onload=function(){setTimeout(function(){window.print();},220);};<\/script></body></html>`);
+    w.document.close();
+  }
+
+  // ---------------------------------------------------------------------------
+  // 4C. Proforma / Quotations -> 1-Tap Sale Conversion
+  // ---------------------------------------------------------------------------
+  function openProformaCenter() {
+    const list = (K.state.quotations || []).slice();
+    const body = `
+      <button type="button" class="btn teal sm" style="width:100%;" onclick="KoraTrade.openProformaModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.L('አዲስ ፕሮፎርማ አዘጋጅ', 'New Proforma Invoice'))}</span></button>
+      ${list.map((pf) => `
+        <div class="sub-card">
+          <div class="card-row">
+            <b class="mono" style="color:var(--teal);">${K.esc(pf.qtnNo)}</b>
+            <span class="pill ${pf.converted ? 'emerald' : 'amber'}">${K.esc(pf.converted ? K.L('ወደ ሽያጭ ተቀይሯል', 'Converted') : K.L('በመጠባበቅ ላይ', 'Pending'))}</span>
+          </div>
+          <b>${K.esc(pf.customer || K.L('ደንበኛ', 'Customer'))}</b>
+          <div class="muted-sm">${(pf.lines || []).map((l) => `${K.esc(l.itemName)} × ${K.fmtNum(l.qty)} ${K.esc(l.unitLabel || '')}`).join(' · ')}</div>
+          <div class="card-row">
+            <b class="mono">${K.esc(K.fmtMoney(pf.grandTotal || 0))}</b>
+            <span class="muted-sm">${K.esc(K.fmtDateDisplay(pf.date))}</span>
+          </div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            ${!pf.converted ? `<button type="button" class="btn teal sm" style="flex:1;" onclick="KoraTrade.convertProformaToSale('${K.escJs(pf.id)}')">➔ ${K.esc(K.L('ወደ ሽያጭ ቀይር', 'Convert to Sale'))}</button>` : ''}
+            <button type="button" class="btn muted sm" onclick="KoraTrade.printProforma('${K.escJs(pf.id)}')">${K.ico('printer', 'ic-xs')}</button>
+            <button type="button" class="btn danger sm" onclick="KoraTrade.delProforma('${K.escJs(pf.id)}')">${K.ico('trash', 'ic-xs')}</button>
+          </div>
+        </div>`).join('') || `<div class="sub-card" style="text-align:center;color:var(--muted);padding:18px;">${K.esc(K.t('noData'))}</div>`}`;
+
+    K.ui?.openModal(K.L('ፕሮፎርማ (የዋጋ ማቅረቢያ)', 'Proforma Invoices'), body, `
+      <button type="button" class="btn muted" style="grid-column:span 2;" onclick="Kora.ui.closeModal()">${K.esc(K.t('close'))}</button>`);
+  }
+
+  function openProformaModal() {
+    if (!K.state.inventory.length) { K.ui?.toast(K.L('መጀመሪያ ዕቃ ይመዝግቡ', 'Add an item first'), 'warn'); return; }
+    const it = K.state.inventory[0];
+    const br = K.state.branchScope !== 'all' ? K.state.branchScope : (K.state.branches[0]?.name || '');
+    proformaDraft = {
+      qtnNo: 'QTN-' + (Number(K.state.docCounters?.QTN || 100) + 1),
+      customer: '', validDays: 7, note: '',
+      lines: [{ itemId: it.id, branch: br, qty: 1, unitFactor: 1, unitLabel: K.getUnitLabel(it), price: Number(it.sellPrice || 0) }]
+    };
+    renderProformaModal();
+  }
+
+  function calcProformaTotals() {
+    const subC = (proformaDraft?.lines || []).reduce((a, l) => a + Math.round(Number(l.qty || 0) * toCents(l.price)), 0);
+    const vatC = K.state.cfg.vat ? Math.round(subC * (Number(K.state.vatRate || 0) / 100)) : 0;
+    return { sub: fromCents(subC), vat: fromCents(vatC), grand: fromCents(subC + vatC) };
+  }
+
+  function renderProformaModal() {
+    const tot = calcProformaTotals();
+    const custOpts = (K.state.customers || []).map((c) => `<option value="${K.esc(c.name)}">`).join('');
+    const linesHtml = proformaDraft.lines.map((l, idx) => {
+      const it = K.state.inventory.find((x) => K.sameId(x.id, l.itemId));
+      const hasSub = it && Number(it.packSize || 1) > 1;
+      return `
+        <div class="sub-card">
+          <div class="card-row">
+            <button type="button" class="btn muted sm" style="flex:1;justify-content:flex-start;" onclick="KoraTrade.pickProformaItem(${idx})">${K.esc(it ? it.name : K.t('pickItemTitle'))}</button>
+            ${hasSub ? `
+              <select class="sel sm" style="width:94px;" onchange="KoraTrade.setProformaUnit(${idx},this.value)">
+                <option value="main" ${l.unitFactor === 1 ? 'selected' : ''}>${K.esc(K.getUnitLabel(it))}</option>
+                <option value="sub" ${l.unitFactor < 1 ? 'selected' : ''}>${K.esc(K.getSubUnitLabel(it))}</option>
+              </select>` : ''}
+            ${proformaDraft.lines.length > 1 ? `<button type="button" class="icon-btn sm" style="color:var(--rose);" onclick="KoraTrade.remProformaLine(${idx})">${K.ico('close', 'ic-xs')}</button>` : ''}
+          </div>
+          <div class="grid-2">
+            <input type="number" min="0.01" step="any" class="inp sm mono" value="${l.qty}" placeholder="${K.esc(K.t('qty'))}" oninput="KoraTrade.setProformaNum(${idx},'qty',this.value)">
+            <input type="number" min="0" step="any" class="inp sm mono" value="${l.price}" placeholder="${K.esc(K.t('unitPrice'))}" oninput="KoraTrade.setProformaNum(${idx},'price',this.value)">
+          </div>
+        </div>`;
+    }).join('');
+
+    K.ui?.openModal(K.L('አዲስ ፕሮፎርማ', 'New Proforma'), `
+      <div class="grid-2">
+        <div><label class="lbl">${K.esc(K.t('docNo'))}</label><input class="inp sm mono" value="${K.esc(proformaDraft.qtnNo)}" oninput="KoraTrade.setProformaMeta('qtnNo',this.value)"></div>
+        <div><label class="lbl">${K.esc(K.t('customer'))}</label><input class="inp sm" list="koraPfCustDL" value="${K.esc(proformaDraft.customer)}" oninput="KoraTrade.setProformaMeta('customer',this.value)"><datalist id="koraPfCustDL">${custOpts}</datalist></div>
+      </div>
+      ${linesHtml}
+      <button type="button" class="btn muted sm" onclick="KoraTrade.addProformaLine()">+ ${K.esc(K.t('addItemRow'))}</button>
+      <div class="sub-card">
+        <div class="card-row"><span class="muted-sm">${K.esc(K.L('ጠቅላላ (ክምችት አይቀንስም)', 'Total (Stock untouched)'))}</span><b id="pfTotBadge" class="mono" style="color:var(--teal);">${K.esc(K.fmtMoney(tot.grand))}</b></div>
+        <input class="inp sm" value="${K.esc(proformaDraft.note)}" placeholder="${K.esc(K.t('notePh'))}" oninput="KoraTrade.setProformaMeta('note',this.value)">
+      </div>`, `
+      <button type="button" class="btn muted" onclick="KoraTrade.openProformaCenter()">${K.esc(K.t('cancel'))}</button>
+      <button type="button" class="btn teal" onclick="KoraTrade.saveProforma()">${K.esc(K.t('save'))}</button>`);
+  }
+
+  function saveProforma() {
+    if (!proformaDraft || !proformaDraft.lines.length) return;
+    const tot = calcProformaTotals();
+    if (tot.grand <= 0) return;
+    const qtnNo = (proformaDraft.qtnNo || '').trim() || K.nextDocSeq('QTN');
+    const qN = K.docNumInt(qtnNo);
+    if (qN > Number(K.state.docCounters.QTN || 0)) K.state.docCounters.QTN = qN;
+    const lines = proformaDraft.lines.map((l) => {
+      const it = K.state.inventory.find((x) => K.sameId(x.id, l.itemId));
+      return { ...l, itemName: it ? it.name : '-', total: fromCents(Math.round(Number(l.qty || 0) * toCents(l.price))) };
+    });
+    K.state.quotations.unshift({
+      id: 'qtn_' + Date.now(), qtnNo, customer: (proformaDraft.customer || '').trim() || '-',
+      note: (proformaDraft.note || '').trim(), lines,
+      subtotal: tot.sub, vatAmt: tot.vat, grandTotal: tot.grand,
+      converted: false, date: K.todayEatIso(), by: K.curUser().name
+    });
+    proformaDraft = null;
+    K.logAudit('PROFORMA_NEW', qtnNo, `${K.fmtMoney(tot.grand)}`);
+    K.saveState(); K.ui?.toast(K.t('savedOk'), 'ok');
+    openProformaCenter();
+  }
+
+  function convertProformaToSale(qtnId) {
+    if (!K.hasPerm('sellPrice')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
+    const pf = (K.state.quotations || []).find((x) => K.sameId(x.id, qtnId));
+    if (!pf || !pf.lines?.length) return;
+    const br = K.state.branchScope !== 'all' ? K.state.branchScope : (K.state.branches[0]?.name || '');
+    const bank = K.state.banks[0]?.name || K.t('creditMethod');
+    saleDraft = {
+      invNo: 'INV-' + (Number(K.state.docCounters?.INV || 1001) + 1),
+      customer: pf.customer === '-' ? '' : pf.customer,
+      direct: false, needsDispatch: false, dropoff: '',
+      dueDate: K.todayEatIso(14),
+      fromProformaId: pf.id,
+      lines: pf.lines.map((l) => ({
+        itemId: l.itemId, branch: l.branch || br, qty: Number(l.qty || 1),
+        unitFactor: Number(l.unitFactor || 1), unitLabel: l.unitLabel || '', price: Number(l.price || 0)
+      })),
+      payments: [{ method: bank, amount: 0 }]
+    };
+    saleDraft.payments[0].amount = calcSaleTotals().grand;
+    renderSaleModal();
+  }
+
+  function printProforma(qtnId) {
+    const pf = (K.state.quotations || []).find((x) => K.sameId(x.id, qtnId));
+    if (!pf) return;
+    const w = window.open('', '_blank');
+    if (!w) { K.ui?.toast(K.L('Popup ተዘግቷል', 'Popup blocked'), 'warn'); return; }
+    const html = `
+      <div style="background:#fff;color:#0f172a;padding:20px;font-family:system-ui,Arial,sans-serif;">
+        <h2 style="margin:0 0 4px;">${K.esc(K.getOrgName())} — ${K.esc(K.L('ፕሮፎርማ / የዋጋ ማቅረቢያ', 'PROFORMA INVOICE'))}</h2>
+        <div style="font-size:12px;color:#475569;margin-bottom:14px;">${K.esc(K.t('docNo'))}: <b>${K.esc(pf.qtnNo)}</b> · ${K.esc(K.fmtDateDisplay(pf.date))} · ${K.esc(K.t('customer'))}: <b>${K.esc(pf.customer)}</b></div>
+        <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
+          <thead><tr style="background:#f1f5f9;"><th style="border:1px solid #cbd5e1;padding:7px;text-align:left;">${K.esc(K.L('ዕቃ', 'Item'))}</th><th style="border:1px solid #cbd5e1;padding:7px;text-align:right;">${K.esc(K.t('qty'))}</th><th style="border:1px solid #cbd5e1;padding:7px;text-align:right;">${K.esc(K.t('unitPrice'))}</th><th style="border:1px solid #cbd5e1;padding:7px;text-align:right;">${K.esc(K.L('ድምር', 'Amount'))}</th></tr></thead>
+          <tbody>${(pf.lines || []).map((l) => `<tr><td style="border:1px solid #cbd5e1;padding:7px;">${K.esc(l.itemName)}</td><td style="border:1px solid #cbd5e1;padding:7px;text-align:right;">${K.fmtNum(l.qty)} ${K.esc(l.unitLabel || '')}</td><td style="border:1px solid #cbd5e1;padding:7px;text-align:right;">${K.fmtNum(l.price)}</td><td style="border:1px solid #cbd5e1;padding:7px;text-align:right;">${K.fmtNum(l.total)}</td></tr>`).join('')}</tbody>
+        </table>
+        <div style="text-align:right;margin-top:12px;font-size:15px;font-weight:900;">${K.esc(K.L('ጠቅላላ ድምር', 'Grand Total'))}: ${K.esc(K.fmtMoney(pf.grandTotal))}</div>
+        ${pf.note ? `<p style="font-size:11.5px;color:#475569;">${K.esc(pf.note)}</p>` : ''}
+      </div>`;
+    w.document.open();
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${K.esc(pf.qtnNo)}</title></head><body>${html}<script>window.onload=function(){setTimeout(function(){window.print();},220);};<\/script></body></html>`);
+    w.document.close();
+  }
+
+  // ---------------------------------------------------------------------------
+  // 5. Sales Modal (Exact 0.01 Cent Accounting, Sub-Unit, Stacked PIN Override)
   // ---------------------------------------------------------------------------
   function openSaleModal() {
+    if (!K.hasPerm('sellPrice')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     if (!K.state.inventory.length) {
       K.ui?.toast(K.L('መጀመሪያ ቢያንስ 1 ዕቃ ይመዝግቡ', 'Add at least 1 item first'), 'warn');
       return;
@@ -734,17 +1019,24 @@
       customer: '', direct: false, needsDispatch: false, dropoff: '',
       dueDate: K.todayEatIso(14),
       lines: [{ itemId: it.id, branch: br, qty: 1, unitFactor: 1, unitLabel: K.getUnitLabel(it), price: Number(it.sellPrice || 0) }],
-      payments: [{ method: bank, amount: Number(it.sellPrice || 0) }]
+      payments: [{ method: bank, amount: 0 }]
     };
+    saleDraft.payments[0].amount = calcSaleTotals().grand;
     renderSaleModal();
   }
 
   function calcSaleTotals() {
-    const sub = K.round2((saleDraft?.lines || []).reduce((a, l) => a + Number(l.qty || 0) * Number(l.price || 0), 0));
-    const vat = K.state.cfg.vat ? K.round2(sub * (Number(K.state.vatRate || 0) / 100)) : 0;
-    const grand = K.round2(sub + vat);
-    const paid = K.round2((saleDraft?.payments || []).reduce((a, p) => a + Number(p.amount || 0), 0));
-    return { sub, vat, grand, paid, rem: K.round2(grand - paid) };
+    const subCents = (saleDraft?.lines || []).reduce((a, l) => a + Math.round(Number(l.qty || 0) * toCents(l.price)), 0);
+    const vatCents = K.state.cfg.vat ? Math.round(subCents * (Number(K.state.vatRate || 0) / 100)) : 0;
+    const grandCents = subCents + vatCents;
+    const paidCents = (saleDraft?.payments || []).reduce((a, p) => a + toCents(p.amount), 0);
+    return {
+      sub: fromCents(subCents),
+      vat: fromCents(vatCents),
+      grand: fromCents(grandCents),
+      paid: fromCents(paidCents),
+      rem: fromCents(grandCents - paidCents)
+    };
   }
 
   function syncFirstSalePay() {
@@ -758,11 +1050,13 @@
   function updateSaleBadges() {
     const tot = calcSaleTotals();
     const b = document.getElementById('saleTotBadge'), r = document.getElementById('saleRemBadge');
+    const mBtn = document.getElementById('saleMatchBtn');
     if (b) b.textContent = K.fmtMoney(tot.grand);
     if (r) {
       r.textContent = `${K.t('unallocated')}: ${K.fmtNum(tot.rem)}`;
-      r.style.color = Math.abs(tot.rem) <= 1 ? 'var(--emerald)' : 'var(--rose)';
+      r.style.color = Math.abs(tot.rem) <= 0.01 ? 'var(--emerald)' : 'var(--rose)';
     }
+    if (mBtn) mBtn.style.display = Math.abs(tot.rem) > 0.01 ? 'inline-flex' : 'none';
     saleDraft?.lines.forEach((l, i) => {
       const it = K.state.inventory.find((x) => K.sameId(x.id, l.itemId));
       const warnEl = document.getElementById(`saleFloorWarn_${i}`);
@@ -791,7 +1085,7 @@
               <select class="sel sm" style="width:94px;" onchange="KoraTrade.setSaleUnitMode(${idx},this.value)">
                 <option value="main" ${l.unitFactor === 1 ? 'selected' : ''}>${K.esc(K.getUnitLabel(it))}</option>
                 <option value="sub" ${l.unitFactor < 1 ? 'selected' : ''}>${K.esc(K.getSubUnitLabel(it))}</option>
-              </select>` : ''}
+              </select>` : `<span class="pill">${K.esc(l.unitLabel || (it ? K.getUnitLabel(it) : ''))}</span>`}
             ${saleDraft.lines.length > 1 ? `<button type="button" class="icon-btn sm" style="color:var(--rose);" onclick="KoraTrade.remSaleLine(${idx})">${K.ico('close', 'ic-xs')}</button>` : ''}
           </div>
           <div class="grid-3">
@@ -815,6 +1109,8 @@
       </div>`).join('');
 
     const hasCredit = saleDraft.payments.some((p) => isCreditMethod(p.method));
+    const customSalesHtml = typeof K.renderCustomFieldsHtml === 'function' ? K.renderCustomFieldsHtml('sales', saleDraft.customFields || {}, 'sl_cf_') : '';
+
     K.ui?.openModal(K.t('newSale'), `
       <div class="grid-2">
         <div><label class="lbl">${K.esc(K.t('docNo'))}</label><input class="inp sm mono" value="${K.esc(saleDraft.invNo)}" oninput="KoraTrade.setSaleMeta('invNo',this.value)"></div>
@@ -827,12 +1123,16 @@
       ${saleDraft.needsDispatch ? `<input class="inp sm" value="${K.esc(saleDraft.dropoff)}" placeholder="${K.esc(K.t('dropoff'))}" oninput="KoraTrade.setSaleMeta('dropoff',this.value)">` : ''}
       ${linesHtml}
       <button type="button" class="btn muted sm" onclick="KoraTrade.addSaleLine()">+ ${K.esc(K.t('addItemRow'))}</button>
+      ${customSalesHtml}
       <div class="sub-card">
         <div class="card-row"><b style="color:var(--teal);">${K.esc(K.t('splitPay'))}</b><span id="saleTotBadge" class="pill teal">${K.esc(K.fmtMoney(tot.grand))}</span></div>
         ${paysHtml}
         <div class="card-row" style="font-size:11px;">
-          <button type="button" class="btn ghost sm" onclick="KoraTrade.addSalePayRow()">+ ${K.esc(K.t('addPayRow'))}</button>
-          <span id="saleRemBadge" class="mono" style="font-weight:900;color:${Math.abs(tot.rem) <= 1 ? 'var(--emerald)' : 'var(--rose)'};">${K.esc(K.t('unallocated'))}: ${K.fmtNum(tot.rem)}</span>
+          <div style="display:flex;gap:5px;">
+            <button type="button" class="btn ghost sm" onclick="KoraTrade.addSalePayRow()">+ ${K.esc(K.t('addPayRow'))}</button>
+            <button id="saleMatchBtn" type="button" class="btn teal sm" style="display:${Math.abs(tot.rem) > 0.01 ? 'inline-flex' : 'none'};" onclick="KoraTrade.matchSalePay()">${K.esc(K.L('አመጣጥን', 'Match'))}</button>
+          </div>
+          <span id="saleRemBadge" class="mono" style="font-weight:900;color:${Math.abs(tot.rem) <= 0.01 ? 'var(--emerald)' : 'var(--rose)'};">${K.esc(K.t('unallocated'))}: ${K.fmtNum(tot.rem)}</span>
         </div>
         ${hasCredit ? `<div><label class="lbl">${K.esc(K.t('dueDate'))}</label><input type="date" class="inp sm" value="${K.esc(saleDraft.dueDate)}" onchange="KoraTrade.setSaleMeta('dueDate',this.value)"></div>` : ''}
       </div>`, `
@@ -841,13 +1141,17 @@
   }
 
   function submitSale(btn) {
+    if (!K.hasPerm('sellPrice')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     if (!saleDraft || !saleDraft.lines.length) return;
+    if (typeof K.readCustomFields === 'function') {
+      saleDraft.customFields = K.readCustomFields('sales', 'sl_cf_');
+    }
     const today = K.todayEatIso();
     const tot = calcSaleTotals();
     if (tot.grand <= 0) { K.ui?.toast(K.t('errPayMismatch'), 'err'); return; }
-    if (Math.abs(tot.rem) > 1) { K.ui?.toast(K.t('errPayMismatch'), 'err'); return; }
+    // Exact 0.01 tolerance (eliminates 1-Birr phantom discrepancy)
+    if (Math.abs(tot.rem) > 0.01) { K.ui?.toast(K.t('errPayMismatch'), 'err'); return; }
 
-    // Aggregate per branch+item stock check (4-decimal sub-unit accurate)
     const needMap = {};
     let needsOwnerPin = false;
     let warnReason = '';
@@ -901,6 +1205,7 @@
   function commitSaleNow(btn) {
     K.ui?.withBusy(btn, async () => {
       const today = K.todayEatIso();
+      const nowTs = Date.now();
       const tot = calcSaleTotals();
       const firstBr = saleDraft.lines[0].branch;
       const invNo = (saleDraft.invNo || '').trim() || K.nextDocSeq('INV');
@@ -908,53 +1213,63 @@
       const custName = (saleDraft.customer || '').trim() || '-';
       const vatRate = K.state.cfg.vat ? Number(K.state.vatRate || 0) / 100 : 0;
 
-      // Advance INV counter if numeric
       const invN = K.docNumInt(invNo);
       if (invN > Number(K.state.docCounters.INV || 0)) K.state.docCounters.INV = invN;
 
-      let vatAllocated = 0;
+      let vatCentsAllocated = 0;
+      const totalVatCents = toCents(tot.vat);
       const names = [];
       saleDraft.lines.forEach((l, idx) => {
         const it = K.state.inventory.find((x) => K.sameId(x.id, l.itemId));
         if (!it) return;
         names.push(it.name);
         const baseQty = K.round4(Number(l.qty) * Number(l.unitFactor || 1));
-        const lineSub = K.round2(Number(l.qty) * Number(l.price));
+        const lineSubCents = Math.round(Number(l.qty) * toCents(l.price));
         const isLast = idx === saleDraft.lines.length - 1;
-        const lineVat = vatRate > 0 ? (isLast ? K.round2(tot.vat - vatAllocated) : K.round2(lineSub * vatRate)) : 0;
-        vatAllocated = K.round2(vatAllocated + lineVat);
-        const lineTot = K.round2(lineSub + lineVat);
+        const lineVatCents = vatRate > 0
+          ? (isLast ? (totalVatCents - vatCentsAllocated) : Math.round(lineSubCents * vatRate))
+          : 0;
+        vatCentsAllocated += lineVatCents;
+        const lineSub = fromCents(lineSubCents);
+        const lineVat = fromCents(lineVatCents);
+        const lineTot = fromCents(lineSubCents + lineVatCents);
         const lineCost = K.round2(baseQty * Number(it.landedCost || 0));
         const lineProfit = K.round2(lineSub - lineCost);
 
         K.state.salesLedger.push({
-          id: 'sl_' + Date.now() + '_' + idx,
+          id: 'sl_' + nowTs + '_' + idx,
           invNo, branchDoc: brDoc, customer: custName, branch: l.branch,
           itemId: it.id, itemName: it.name, qty: Number(l.qty),
           orderedQty: baseQty, dispatchedQty: saleDraft.direct ? baseQty : 0,
           unit: l.unitLabel || K.getUnitLabel(it), unitFactor: Number(l.unitFactor || 1),
           unitPrice: Number(l.price), vatAmt: lineVat, total: lineTot,
           cost: Number(it.landedCost || 0), profit: lineProfit,
-          payments: idx === 0 ? saleDraft.payments.map((p) => ({ ...p })) : [],
+          payments: idx === 0 ? saleDraft.payments.map((p) => ({ ...p, amount: K.round2(p.amount) })) : [],
+          customFields: saleDraft.customFields || {},
           status: 'valid', isDirect: Boolean(saleDraft.direct),
           fulfillmentStatus: saleDraft.direct ? 'COMPLETED' : 'PENDING_LOAD',
-          date: today, recordedBy: K.curUser().name
+          date: today, createdTs: nowTs, recordedBy: K.curUser().name
         });
       });
 
-      const creditAmt = saleDraft.payments.filter((p) => isCreditMethod(p.method)).reduce((a, p) => a + Number(p.amount || 0), 0);
+      const creditAmt = K.round2(saleDraft.payments.filter((p) => isCreditMethod(p.method)).reduce((a, p) => a + Number(p.amount || 0), 0));
       if (creditAmt > 0) {
         K.state.creditLedger.unshift({
-          id: 'cr_' + Date.now(), docNo: invNo, branch: firstBr, party: custName, type: 'receivable',
+          id: 'cr_' + nowTs, docNo: invNo, branch: firstBr, party: custName, type: 'receivable',
           items: names.join(', '), total: tot.grand, paid: K.round2(Math.max(0, tot.grand - creditAmt)),
           dueDate: saleDraft.dueDate || K.todayEatIso(14), status: 'open', approvedAmt: 0, approvedBank: '', ftRef: ''
         });
       }
 
+      if (saleDraft.fromProformaId) {
+        const pf = (K.state.quotations || []).find((q) => K.sameId(q.id, saleDraft.fromProformaId));
+        if (pf) { pf.converted = true; pf.convertedInvNo = invNo; }
+      }
+
       if (saleDraft.needsDispatch) {
         const brObj = K.state.branches.find((b) => b.name === firstBr) || K.state.branches[0];
         K.state.dispatchOrders.unshift({
-          id: 'dsp_' + Date.now(), orderNo: K.nextDocSeq('DSP'), invNo,
+          id: 'dsp_' + nowTs, orderNo: K.nextDocSeq('DSP'), invNo,
           item: names.join(', '), qty: String(saleDraft.lines.length),
           pickup: firstBr, dropoff: (saleDraft.dropoff || '').trim() || custName,
           fee: 0, fuelCost: 0, driverCost: 0, status: 'open', driver: '', plate: '',
@@ -973,8 +1288,9 @@
     });
   }
 
-  // Atomic Invoice Void / Restore (handles multi-line, stock, credit, gatePass, dispatch & tally!)
+  // Atomic Invoice Void / Restore (Aggregated Stock Check + cashLedger Sync + Chain Recalc)
   function toggleSaleVoid(invNo) {
+    if (!K.isOwner() && !K.hasPerm('editVoid')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     const lines = (K.state.salesLedger || []).filter((s) => s.invNo === invNo);
     if (!lines.length) return;
     if (K.isDateLocked(lines[0].branch, lines[0].date)) { K.ui?.toast(K.t('errPeriodLocked'), 'err'); return; }
@@ -982,20 +1298,27 @@
 
     K.ui?.verifyPin(!makeVoid, () => {
       if (!makeVoid) {
-        // Check stock availability before restoring dispatched lines
-        for (const l of lines) {
+        // Aggregate required stock across ALL lines of same branch+item before restoring
+        const needMap = {};
+        lines.forEach((l) => {
           const disp = Number(l.dispatchedQty || 0);
           if (disp > 0 && !l.isDirect) {
-            const it = K.state.inventory.find((x) => K.sameId(x.id, l.itemId));
-            if (it && K.getAvailableStock(it, l.branch) < disp) {
-              K.ui?.toast(`${K.t('errStock')}: ${it.name}`, 'err');
-              return;
-            }
+            const k = `${l.branch}|${l.itemId}`;
+            needMap[k] = K.round4((needMap[k] || 0) + disp);
+          }
+        });
+        for (const [k, need] of Object.entries(needMap)) {
+          const [brName, itId] = k.split('|');
+          const it = K.state.inventory.find((x) => K.sameId(x.id, itId));
+          if (it && K.getAvailableStock(it, brName) < need - 0.0001) {
+            K.ui?.toast(`${K.t('errStock')}: ${it.name}`, 'err');
+            return;
           }
         }
       }
 
       const today = K.todayEatIso();
+      const touchedChains = new Set();
       lines.forEach((l) => {
         l.status = makeVoid ? 'void' : 'valid';
         const disp = Number(l.dispatchedQty || 0);
@@ -1006,6 +1329,7 @@
             const prev = Number(it.branchStock[l.branch] || 0);
             const next = K.round4(makeVoid ? prev + disp : Math.max(0, prev - disp));
             it.branchStock[l.branch] = next;
+            touchedChains.add(`${l.branch}|${it.id}`);
             K.state.warehouseLedger.push({
               id: 'wl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
               docNo: l.branchDoc || invNo, type: makeVoid ? 'IN' : 'OUT', status: 'valid',
@@ -1018,10 +1342,19 @@
         }
       });
 
-      // Update linked credit, gate passes, dispatch orders, tally tickets
-      (K.state.creditLedger || []).forEach((c) => {
-        if (c.docNo === invNo) c.status = makeVoid ? 'void' : (c.paid >= c.total ? 'settled' : 'open');
+      touchedChains.forEach((k) => {
+        const [brName, itId] = k.split('|');
+        K.mod.ops?.recalcBranchItemChain?.(itId, brName);
       });
+
+      // Sync linked creditLedger AND cashLedger collections atomically
+      (K.state.creditLedger || []).forEach((c) => {
+        if (c.docNo === invNo) c.status = makeVoid ? 'void' : (c.paid >= c.total - 0.01 ? 'settled' : 'open');
+      });
+      (K.state.cashLedger || []).forEach((tx) => {
+        if (tx.docNo === invNo) tx.status = makeVoid ? 'void' : 'valid';
+      });
+
       if (makeVoid) {
         (K.state.gatePasses || []).forEach((g) => { if (g.docNo === invNo && g.status === 'ISSUED') g.status = 'VOIDED'; });
         K.state.dispatchOrders = (K.state.dispatchOrders || []).filter((o) => !(o.invNo === invNo && o.status === 'open'));
@@ -1054,25 +1387,25 @@
     const items = lines.map((s) => {
       const it = K.state.inventory.find((x) => K.sameId(x.id, s.itemId));
       const rem = K.round4(Math.max(0, Number(s.orderedQty ?? s.qty) - Number(s.dispatchedQty ?? 0)));
-      return { itemId: s.itemId, saleLineId: s.id, name: s.itemName, unit: K.getUnitLabel(it), loc: it?.zoneCode || 'A-01', target: rem, strokes: [] };
+      return { lineKey: String(s.id), itemId: s.itemId, saleLineId: s.id, name: s.itemName, unit: K.getUnitLabel(it), loc: it?.zoneCode || 'A-01', target: rem, strokes: [] };
     }).filter((x) => x.target > 0);
 
     if (tk) {
-      // Refresh remaining targets if partial modal load already happened!
       tk.items = items;
+      tk.activeItemKey = items[0]?.lineKey || '';
       tk.activeItemId = items[0]?.itemId || '';
     } else {
       tk = {
         id: 'tk_' + Date.now(), dir: 'OUT', docNo: head.branchDoc || invNo,
         party: head.customer, branch: head.branch, linkedSaleInv: invNo,
-        activeItemId: items[0]?.itemId || '', items
+        activeItemKey: items[0]?.lineKey || '', activeItemId: items[0]?.itemId || '', items
       };
       K.state.tally.tickets.push(tk);
     }
     K.state.tally.activeTicketId = tk.id;
+    K.state.activeSubTab.tally = 'tickets';
     K.saveState();
     K.ui?.switchMainTab('tally');
-    K.ui?.switchSubTab('tickets');
     K.ui?.toast(K.t('savedOk'), 'ok');
   }
 
@@ -1157,7 +1490,6 @@
 
     if (!loadedAny) { K.ui?.toast(K.t('noData'), 'warn'); return false; }
 
-    // Issue separate Gate Pass per actual loaded branch!
     Object.entries(byBranch).forEach(([brName, items]) => {
       const passCode = String(1000 + Math.floor(Math.random() * 9000));
       K.state.gatePasses.unshift({
@@ -1177,9 +1509,12 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 7. Purchases & Supplier Finance Approval (With WAC & Idempotency Guard)
+  // 7. Purchases (Multi-Unit Engine + Exact Base-Unit WAC + Supplier Approval)
   // ---------------------------------------------------------------------------
   function openPurchaseModal() {
+    if (!K.hasPerm('costPrice') && !K.hasPerm('sellPrice') && !K.hasPerm('banks')) {
+      K.ui?.toast(K.t('hiddenVal'), 'err'); return;
+    }
     if (!K.state.inventory.length) { K.ui?.toast(K.L('መጀመሪያ ዕቃ ይመዝግቡ', 'Add an item first'), 'warn'); return; }
     const it = K.state.inventory[0];
     const br = K.state.branchScope !== 'all' ? K.state.branchScope : (K.state.branches[0]?.name || '');
@@ -1189,20 +1524,29 @@
       purNo: 'PUR-' + (Number(K.state.docCounters?.PUR || 2001) + 1),
       supplier: K.state.suppliers[0]?.name || '',
       branch: br, freight: 0, labor: 0, dueDate: K.todayEatIso(15),
-      lines: [{ itemId: it.id, qty: 10, unitCost: defCost, sellPrice: Number(it.sellPrice || defCost * 1.15) }],
-      payments: [{ method: bank, amount: K.round2(10 * defCost) }]
+      lines: [{ itemId: it.id, qty: 10, unitFactor: 1, unitLabel: K.getUnitLabel(it), unitCost: defCost, sellPrice: Number(it.sellPrice || K.round2(defCost * 1.15)) }],
+      payments: [{ method: bank, amount: 0 }]
     };
+    purDraft.payments[0].amount = calcPurTotals().grand;
     renderPurModal();
   }
 
   function calcPurTotals() {
-    const qtySum = (purDraft?.lines || []).reduce((a, l) => a + Number(l.qty || 0), 0);
-    const sub = K.round2((purDraft?.lines || []).reduce((a, l) => a + Number(l.qty || 0) * Number(l.unitCost || 0), 0));
-    const extra = K.round2(Number(purDraft?.freight || 0) + Number(purDraft?.labor || 0));
-    const grand = K.round2(sub + extra);
-    const extraPer = qtySum > 0 ? extra / qtySum : 0;
-    const paid = K.round2((purDraft?.payments || []).reduce((a, p) => a + Number(p.amount || 0), 0));
-    return { qtySum, sub, extra, grand, extraPer, paid, rem: K.round2(grand - paid) };
+    const baseQtySum = K.round4((purDraft?.lines || []).reduce((a, l) => a + Number(l.qty || 0) * Number(l.unitFactor || 1), 0));
+    const subCents = (purDraft?.lines || []).reduce((a, l) => a + Math.round(Number(l.qty || 0) * toCents(l.unitCost)), 0);
+    const extraCents = toCents(purDraft?.freight) + toCents(purDraft?.labor);
+    const grandCents = subCents + extraCents;
+    const paidCents = (purDraft?.payments || []).reduce((a, p) => a + toCents(p.amount), 0);
+    const extraPerBase = baseQtySum > 0 ? fromCents(extraCents) / baseQtySum : 0;
+    return {
+      qtySum: baseQtySum,
+      sub: fromCents(subCents),
+      extra: fromCents(extraCents),
+      grand: fromCents(grandCents),
+      extraPerBase,
+      paid: fromCents(paidCents),
+      rem: fromCents(grandCents - paidCents)
+    };
   }
 
   function syncFirstPurPay() {
@@ -1216,11 +1560,13 @@
   function updatePurBadges() {
     const tot = calcPurTotals();
     const b = document.getElementById('purTotBadge'), r = document.getElementById('purRemBadge');
+    const mBtn = document.getElementById('purMatchBtn');
     if (b) b.textContent = K.fmtMoney(tot.grand);
     if (r) {
       r.textContent = `${K.t('unallocated')}: ${K.fmtNum(tot.rem)}`;
-      r.style.color = Math.abs(tot.rem) <= 1 ? 'var(--emerald)' : 'var(--rose)';
+      r.style.color = Math.abs(tot.rem) <= 0.01 ? 'var(--emerald)' : 'var(--rose)';
     }
+    if (mBtn) mBtn.style.display = Math.abs(tot.rem) > 0.01 ? 'inline-flex' : 'none';
   }
 
   function renderPurModal() {
@@ -1230,10 +1576,16 @@
 
     const linesHtml = purDraft.lines.map((l, idx) => {
       const it = K.state.inventory.find((x) => K.sameId(x.id, l.itemId));
+      const hasSub = it && Number(it.packSize || 1) > 1;
       return `
         <div class="sub-card">
           <div class="card-row">
             <button type="button" class="btn muted sm" style="flex:1;justify-content:flex-start;" onclick="KoraTrade.pickPurItem(${idx})">${K.esc(it ? it.name : K.t('pickItemTitle'))}</button>
+            ${hasSub ? `
+              <select class="sel sm" style="width:94px;" onchange="KoraTrade.setPurUnitMode(${idx},this.value)">
+                <option value="main" ${l.unitFactor === 1 ? 'selected' : ''}>${K.esc(K.getUnitLabel(it))}</option>
+                <option value="sub" ${l.unitFactor < 1 ? 'selected' : ''}>${K.esc(K.getSubUnitLabel(it))}</option>
+              </select>` : `<span class="pill">${K.esc(l.unitLabel || (it ? K.getUnitLabel(it) : ''))}</span>`}
             ${purDraft.lines.length > 1 ? `<button type="button" class="icon-btn sm" style="color:var(--rose);" onclick="KoraTrade.remPurLine(${idx})">${K.ico('close', 'ic-xs')}</button>` : ''}
           </div>
           <div class="grid-3">
@@ -1254,6 +1606,8 @@
       </div>`).join('');
 
     const hasCredit = purDraft.payments.some((p) => isCreditMethod(p.method));
+    const customPurHtml = typeof K.renderCustomFieldsHtml === 'function' ? K.renderCustomFieldsHtml('purchase', purDraft.customFields || {}, 'pr_cf_') : '';
+
     K.ui?.openModal(K.t('newPurchase'), `
       <div class="grid-3">
         <div><label class="lbl">${K.esc(K.t('docNo'))}</label><input class="inp sm mono" value="${K.esc(purDraft.purNo)}" oninput="KoraTrade.setPurMeta('purNo',this.value)"></div>
@@ -1266,12 +1620,16 @@
         <div><label class="lbl">${K.esc(K.t('transportCost'))}</label><input type="number" min="0" step="any" class="inp sm mono" value="${purDraft.freight}" oninput="KoraTrade.setPurExtra('freight',this.value)"></div>
         <div><label class="lbl">${K.esc(K.t('laborCost'))}</label><input type="number" min="0" step="any" class="inp sm mono" value="${purDraft.labor}" oninput="KoraTrade.setPurExtra('labor',this.value)"></div>
       </div>
+      ${customPurHtml}
       <div class="sub-card">
         <div class="card-row"><b style="color:var(--primary);">${K.esc(K.t('splitPay'))}</b><span id="purTotBadge" class="pill primary">${K.esc(K.fmtMoney(tot.grand))}</span></div>
         ${paysHtml}
         <div class="card-row" style="font-size:11px;">
-          <button type="button" class="btn ghost sm" onclick="KoraTrade.addPurPayRow()">+ ${K.esc(K.t('addPayRow'))}</button>
-          <span id="purRemBadge" class="mono" style="font-weight:900;color:${Math.abs(tot.rem) <= 1 ? 'var(--emerald)' : 'var(--rose)'};">${K.esc(K.t('unallocated'))}: ${K.fmtNum(tot.rem)}</span>
+          <div style="display:flex;gap:5px;">
+            <button type="button" class="btn ghost sm" onclick="KoraTrade.addPurPayRow()">+ ${K.esc(K.t('addPayRow'))}</button>
+            <button id="purMatchBtn" type="button" class="btn primary sm" style="display:${Math.abs(tot.rem) > 0.01 ? 'inline-flex' : 'none'};" onclick="KoraTrade.matchPurPay()">${K.esc(K.L('አመጣጥን', 'Match'))}</button>
+          </div>
+          <span id="purRemBadge" class="mono" style="font-weight:900;color:${Math.abs(tot.rem) <= 0.01 ? 'var(--emerald)' : 'var(--rose)'};">${K.esc(K.t('unallocated'))}: ${K.fmtNum(tot.rem)}</span>
         </div>
         ${hasCredit ? `<div><label class="lbl">${K.esc(K.t('dueDate'))}</label><input type="date" class="inp sm" value="${K.esc(purDraft.dueDate)}" onchange="KoraTrade.setPurMeta('dueDate',this.value)"></div>` : ''}
       </div>`, `
@@ -1280,13 +1638,20 @@
   }
 
   function submitPurchase(btn) {
+    if (!K.hasPerm('costPrice') && !K.hasPerm('sellPrice') && !K.hasPerm('banks')) {
+      K.ui?.toast(K.t('hiddenVal'), 'err'); return;
+    }
     if (!purDraft || !purDraft.lines.length) return;
+    if (typeof K.readCustomFields === 'function') {
+      purDraft.customFields = K.readCustomFields('purchase', 'pr_cf_');
+    }
     const today = K.todayEatIso();
     if (K.isDateLocked(purDraft.branch, today)) { K.ui?.toast(K.t('errPeriodLocked'), 'err'); return; }
     const tot = calcPurTotals();
-    if (tot.qtySum <= 0 || Math.abs(tot.rem) > 1) { K.ui?.toast(K.t('errPayMismatch'), 'err'); return; }
+    if (tot.qtySum <= 0 || Math.abs(tot.rem) > 0.01) { K.ui?.toast(K.t('errPayMismatch'), 'err'); return; }
 
     K.ui?.withBusy(btn, async () => {
+      const nowTs = Date.now();
       const purNo = (purDraft.purNo || '').trim() || K.nextDocSeq('PUR');
       const purN = K.docNumInt(purNo);
       if (purN > Number(K.state.docCounters.PUR || 0)) K.state.docCounters.PUR = purN;
@@ -1298,24 +1663,33 @@
         const it = K.state.inventory.find((x) => K.sameId(x.id, l.itemId));
         if (!it || Number(l.qty || 0) <= 0) return;
         names.push(it.name);
-        const landed = K.round2(Number(l.unitCost || 0) + tot.extraPer);
+        const uf = Math.max(0.0001, Number(l.unitFactor || 1));
+        const baseQty = K.round4(Number(l.qty) * uf);
+        // Convert selected-unit cost to base-unit landed cost so inventory WAC stays exact!
+        const baseUnitCost = Number(l.unitCost || 0) / uf;
+        const baseLandedUnit = K.round2(baseUnitCost + tot.extraPerBase);
+        const baseSellPrice = K.round2(Number(l.sellPrice || it.sellPrice) / uf);
+        const lineTot = K.round2(baseQty * baseLandedUnit);
+
         K.state.purchasesLedger.push({
-          id: 'pl_' + Date.now() + '_' + idx, purNo, branchDoc: brDoc, supplier: supName,
-          branch: purDraft.branch, itemId: it.id, itemName: it.name, qty: Number(l.qty),
-          unit: K.getUnitLabel(it), unitCost: Number(l.unitCost || 0),
+          id: 'pl_' + nowTs + '_' + idx, purNo, branchDoc: brDoc, supplier: supName,
+          branch: purDraft.branch, itemId: it.id, itemName: it.name,
+          qty: Number(l.qty), baseQty, unitFactor: uf,
+          unit: l.unitLabel || K.getUnitLabel(it), unitCost: Number(l.unitCost || 0),
           freight: idx === 0 ? Number(purDraft.freight || 0) : 0,
           labor: idx === 0 ? Number(purDraft.labor || 0) : 0,
-          landedUnit: landed, sellPrice: Number(l.sellPrice || it.sellPrice),
-          total: K.round2(Number(l.qty) * landed),
-          payments: idx === 0 ? purDraft.payments.map((p) => ({ ...p })) : [],
-          status: 'pending', date: today
+          landedUnit: baseLandedUnit, sellPrice: baseSellPrice,
+          total: lineTot,
+          payments: idx === 0 ? purDraft.payments.map((p) => ({ ...p, amount: K.round2(p.amount) })) : [],
+          customFields: purDraft.customFields || {},
+          status: 'pending', date: today, createdTs: nowTs
         });
       });
 
-      const crAmt = purDraft.payments.filter((p) => isCreditMethod(p.method)).reduce((a, p) => a + Number(p.amount || 0), 0);
+      const crAmt = K.round2(purDraft.payments.filter((p) => isCreditMethod(p.method)).reduce((a, p) => a + Number(p.amount || 0), 0));
       if (crAmt > 0) {
         K.state.creditLedger.unshift({
-          id: 'cr_' + Date.now(), docNo: purNo, branch: purDraft.branch, party: supName, type: 'payable',
+          id: 'cr_' + nowTs, docNo: purNo, branch: purDraft.branch, party: supName, type: 'payable',
           items: names.join(', '), total: tot.grand, paid: K.round2(Math.max(0, tot.grand - crAmt)),
           dueDate: purDraft.dueDate || K.todayEatIso(15), status: 'open', approvedAmt: 0, approvedBank: '', ftRef: ''
         });
@@ -1334,26 +1708,28 @@
     const it = K.state.inventory.find((x) => K.sameId(x.id, p.itemId));
     if (!it) return;
 
+    const addBaseQty = K.round4(Number(p.baseQty ?? (Number(p.qty || 0) * Number(p.unitFactor || 1))));
     if (!it.branchStock) it.branchStock = {};
     const openBal = K.getItemStock(it, p.branch);
-    // Compute WAC BEFORE adding new stock!
-    if (Number(p.landedUnit || 0) > 0) it.landedCost = K.computeWAC(it, p.qty, p.landedUnit);
+    // Compute WAC BEFORE adding new base stock!
+    if (Number(p.landedUnit || 0) > 0) it.landedCost = K.computeWAC(it, addBaseQty, p.landedUnit);
     if (Number(p.sellPrice || 0) > 0) it.sellPrice = Number(p.sellPrice);
-    const endBal = K.round4(openBal + Number(p.qty || 0));
+    const endBal = K.round4(openBal + addBaseQty);
     it.branchStock[p.branch] = endBal;
     p.status = 'received';
 
     K.state.warehouseLedger.push({
       id: 'wl_' + Date.now(), docNo: p.branchDoc || p.purNo, type: 'IN', status: 'valid',
-      branch: p.branch, itemId: it.id, itemName: it.name, unit: p.unit, loc: it.zoneCode || 'A-01',
-      openBal, inQty: Number(p.qty), outQty: 0, endBal, party: p.supplier, ref: p.purNo, date: today
+      branch: p.branch, itemId: it.id, itemName: it.name, unit: K.getUnitLabel(it), loc: it.zoneCode || 'A-01',
+      openBal, inQty: addBaseQty, outQty: 0, endBal, party: p.supplier, ref: p.purNo, date: today
     });
 
-    K.logAudit('PURCHASE_RECEIVED', p.purNo, `${it.name} +${p.qty} (WAC: ${it.landedCost})`);
+    K.logAudit('PURCHASE_RECEIVED', p.purNo, `${it.name} +${addBaseQty} (WAC: ${it.landedCost})`);
     K.saveState(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
 
   function openApproveFinModal(delId) {
+    if (!K.hasPerm('costPrice') && !K.hasPerm('banks')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     const d = (K.state.pendingFinanceDeliveries || []).find((x) => K.sameId(x.id, delId));
     if (!d || d.status !== 'PENDING_FINANCE') return;
     finApproveDraft = { id: d.id, freight: 0, labor: 0, bank: K.state.banks[0]?.name || K.t('creditMethod'), dueDate: K.todayEatIso(15) };
@@ -1388,8 +1764,9 @@
   }
 
   function confirmApproveFin(delId) {
+    if (!K.hasPerm('costPrice') && !K.hasPerm('banks')) return;
     const d = (K.state.pendingFinanceDeliveries || []).find((x) => K.sameId(x.id, delId));
-    if (!d || d.status !== 'PENDING_FINANCE') return; // Idempotency guard!
+    if (!d || d.status !== 'PENDING_FINANCE') return;
     const freight = Math.max(0, Number(document.getElementById('afFr')?.value || 0));
     const labor = Math.max(0, Number(document.getElementById('afLb')?.value || 0));
     const method = document.getElementById('afPay')?.value || K.t('creditMethod');
@@ -1400,6 +1777,8 @@
     const qtySum = (d.items || []).reduce((a, x) => a + Number(x.qty || 0), 0);
     const extraPer = qtySum > 0 ? (freight + labor) / qtySum : 0;
     let grand = 0;
+    let firstPl = null;
+    const nowTs = Date.now();
 
     (d.items || []).forEach((x, i) => {
       const it = K.state.inventory.find((z) => K.sameId(z.id, x.itemId));
@@ -1407,31 +1786,31 @@
       const lineTot = K.round2(Number(x.qty || 0) * landed);
       grand = K.round2(grand + lineTot);
       if (it && landed > 0) {
-        // Items were ALREADY added to stock on receipt, so subtract x.qty for oldQty in WAC
         const curTot = K.getItemStock(it, 'all');
         const oldQty = Math.max(0, curTot - Number(x.qty || 0));
         const oldCost = Number(it.landedCost || 0);
-        it.landedCost = (oldQty > 0 && oldCost > 0)
+        it.landedCost = (oldQty > 0 && oldCost > 0 && curTot > 0)
           ? K.round2(((oldQty * oldCost) + (Number(x.qty) * landed)) / curTot)
           : landed;
         if (sells[i] > 0) it.sellPrice = sells[i];
       }
-      K.state.purchasesLedger.push({
-        id: 'pl_' + Date.now() + '_' + i, purNo: d.docNo, branchDoc: d.docNo, supplier: d.supplier,
-        branch: d.branch, itemId: x.itemId, itemName: x.name, qty: Number(x.qty), unit: x.unit || '',
-        unitCost: costs[i] || 0, freight: i === 0 ? freight : 0, labor: i === 0 ? labor : 0,
+      const pl = {
+        id: 'pl_' + nowTs + '_' + i, purNo: d.docNo, branchDoc: d.docNo, supplier: d.supplier,
+        branch: d.branch, itemId: x.itemId, itemName: x.name, qty: Number(x.qty), baseQty: Number(x.qty),
+        unitFactor: 1, unit: x.unit || '', unitCost: costs[i] || 0,
+        freight: i === 0 ? freight : 0, labor: i === 0 ? labor : 0,
         landedUnit: landed, sellPrice: sells[i] || 0, total: lineTot,
-        payments: i === 0 ? [{ method, amount: grand }] : [], status: 'received', date: d.date
-      });
+        payments: i === 0 ? [{ method, amount: grand }] : [], status: 'received', date: d.date, createdTs: nowTs
+      };
+      if (i === 0) firstPl = pl;
+      K.state.purchasesLedger.push(pl);
     });
 
-    // Patch line 0 payment total to final grand
-    const firstPl = K.state.purchasesLedger.find((p) => p.purNo === d.docNo);
     if (firstPl && firstPl.payments?.length) firstPl.payments[0].amount = grand;
 
     if (isCreditMethod(method) && grand > 0) {
       K.state.creditLedger.unshift({
-        id: 'cr_' + Date.now(), docNo: d.docNo, branch: d.branch, party: d.supplier, type: 'payable',
+        id: 'cr_' + nowTs, docNo: d.docNo, branch: d.branch, party: d.supplier, type: 'payable',
         items: (d.items || []).map((x) => x.name).join(', '), total: grand, paid: 0,
         dueDate, status: 'open', approvedAmt: 0, approvedBank: '', ftRef: ''
       });
@@ -1446,6 +1825,7 @@
   // 8. Credit Modals (cashLedger Accounting + Global FT Deduplication)
   // ---------------------------------------------------------------------------
   function openCreditModal() {
+    if (!K.hasPerm('sellPrice') && !K.hasPerm('banks')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     const br = K.state.branchScope !== 'all' ? K.state.branchScope : (K.state.branches[0]?.name || '');
     K.ui?.openModal(K.t('newCredit'), `
       <div class="sub-card">
@@ -1472,6 +1852,9 @@
   }
 
   function saveNewCredit() {
+    if (!K.hasPerm('sellPrice') && !K.hasPerm('banks')) return;
+    const type = document.getElementById('crType')?.value || 'receivable';
+    if (type === 'payable' && !K.hasPerm('banks')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     const party = (document.getElementById('crParty')?.value || '').trim();
     const total = K.round2(Math.max(0, Number(document.getElementById('crTot')?.value || 0)));
     if (!party || total <= 0) { K.ui?.toast(K.t('errNeedCustomer'), 'warn'); return; }
@@ -1479,7 +1862,7 @@
     K.state.creditLedger.unshift({
       id: 'cr_' + Date.now(), docNo,
       branch: document.getElementById('crBr')?.value || K.state.branches[0]?.name || '',
-      party, type: document.getElementById('crType')?.value || 'receivable',
+      party, type,
       items: (document.getElementById('crItems')?.value || '').trim() || '-',
       total, paid: 0, dueDate: document.getElementById('crDue')?.value || K.todayEatIso(14),
       status: 'open', approvedAmt: 0, approvedBank: '', ftRef: ''
@@ -1518,7 +1901,6 @@
     const ft = (document.getElementById('caFt')?.value || '').trim().toUpperCase();
     if (amt <= 0) return;
 
-    // Duplicate FT check across BOTH creditLedger and ftRefs!
     if (ft) {
       const dupCr = K.state.creditLedger.some((x) => !K.sameId(x.id, id) && String(x.ftRef || '').trim().toUpperCase() === ft);
       const dupFt = (K.state.ftRefs || []).some((x) => String(x.refNo || '').trim().toUpperCase() === ft);
@@ -1526,36 +1908,36 @@
     }
 
     const today = K.todayEatIso();
+    const nowTs = Date.now();
     if (action === 'approve') {
-      if (!K.hasPerm('approve')) return;
+      if (!K.hasPerm('approve')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
       c.status = 'approved'; c.approvedAmt = amt; c.approvedBank = bank;
       K.logAudit('CREDIT_APPROVE', c.docNo, `${c.party} · ${K.fmtMoney(amt)}`);
     } else if (action === 'pay') {
-      if (!K.hasPerm('pay') || c.status !== 'approved') return;
-      const payAmt = Math.min(rem, Number(c.approvedAmt || amt));
+      if (!K.hasPerm('pay') || c.status !== 'approved') { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
+      const payAmt = K.round2(Math.min(rem, Number(c.approvedAmt || amt)));
       c.paid = K.round2(c.paid + payAmt);
       if (ft) c.ftRef = ft;
       c.approvedAmt = 0;
       c.status = c.paid >= c.total - 0.01 ? 'settled' : 'open';
-      // Dedicated cashLedger entry (NEVER double-counts as operating expense!)
       K.state.cashLedger.unshift({
-        id: 'tx_' + Date.now(), docNo: c.docNo, dir: 'OUT', bank: c.approvedBank || bank,
+        id: 'tx_' + nowTs, docNo: c.docNo, dir: 'OUT', bank: c.approvedBank || bank,
         branch: c.branch || '', party: c.party, amount: payAmt, ftRef: ft,
-        note: `${K.t('executePay')}: ${c.party}`, date: today, recordedBy: K.curUser().name
+        note: `${K.t('executePay')}: ${c.party}`, status: 'valid', date: today, createdTs: nowTs, recordedBy: K.curUser().name
       });
-      if (ft) K.state.ftRefs.unshift({ id: 'ft_' + Date.now(), refNo: ft, bank: c.approvedBank || bank, amount: payAmt, party: c.party, date: today, by: K.curUser().name });
+      if (ft) K.state.ftRefs.unshift({ id: 'ft_' + nowTs, refNo: ft, bank: c.approvedBank || bank, amount: payAmt, party: c.party, date: today, by: K.curUser().name });
       K.logAudit('CREDIT_PAY', c.docNo, `${c.party} · ${K.fmtMoney(payAmt)}`);
     } else if (action === 'collect') {
+      if (!K.hasPerm('banks') && !K.hasPerm('pay') && !K.hasPerm('sellPrice')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
       c.paid = K.round2(c.paid + amt);
       if (ft) c.ftRef = ft;
       c.status = c.paid >= c.total - 0.01 ? 'settled' : 'open';
-      // Dedicated cashLedger entry (NEVER injects fake sale into salesLedger!)
       K.state.cashLedger.unshift({
-        id: 'tx_' + Date.now(), docNo: c.docNo, dir: 'IN', bank,
+        id: 'tx_' + nowTs, docNo: c.docNo, dir: 'IN', bank,
         branch: c.branch || '', party: c.party, amount: amt, ftRef: ft,
-        note: `${K.t('collectPay')}: ${c.party}`, date: today, recordedBy: K.curUser().name
+        note: `${K.t('collectPay')}: ${c.party}`, status: 'valid', date: today, createdTs: nowTs, recordedBy: K.curUser().name
       });
-      if (ft) K.state.ftRefs.unshift({ id: 'ft_' + Date.now(), refNo: ft, bank, amount: amt, party: c.party, date: today, by: K.curUser().name });
+      if (ft) K.state.ftRefs.unshift({ id: 'ft_' + nowTs, refNo: ft, bank, amount: amt, party: c.party, date: today, by: K.curUser().name });
       K.logAudit('CREDIT_COLLECT', c.docNo, `${c.party} · ${K.fmtMoney(amt)}`);
     }
 
@@ -1572,14 +1954,18 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 9. Cashier Shifts (Accurate Cash vs Bank Separation)
+  // 9. Cashier Shifts (Timestamp-Isolated Cash vs Bank Reconciliation)
   // ---------------------------------------------------------------------------
   function computeShiftCashStats(shift) {
     const openedTs = Number(shift.openedTs || 0);
+    const inShiftWindow = (rec) => {
+      if (rec.createdTs && openedTs > 0) return Number(rec.createdTs) >= openedTs;
+      return String(rec.date || '') >= String(shift.date || '');
+    };
     let salesCash = 0, salesBank = 0, cashIn = 0, cashOut = 0, expCash = 0;
 
     (K.state.salesLedger || []).forEach((s) => {
-      if (s.status !== 'valid' || s.date < shift.date) return;
+      if (s.status !== 'valid' || !inShiftWindow(s)) return;
       if (shift.userName && s.recordedBy && s.recordedBy !== shift.userName) return;
       (s.payments || []).forEach((p) => {
         if (isCreditMethod(p.method)) return;
@@ -1588,16 +1974,23 @@
       });
     });
     (K.state.cashLedger || []).forEach((tx) => {
-      if (tx.status === 'void' || tx.date < shift.date || !isCashBank(tx.bank)) return;
+      if (tx.status === 'void' || !inShiftWindow(tx) || !isCashBank(tx.bank)) return;
+      if (shift.userName && tx.recordedBy && tx.recordedBy !== shift.userName) return;
       if (tx.dir === 'IN') cashIn += Number(tx.amount || 0);
       else cashOut += Number(tx.amount || 0);
     });
     (K.state.expensesLedger || []).forEach((e) => {
-      if (e.status === 'void' || e.date < shift.date || !isCashBank(e.bank)) return;
+      if (e.status === 'void' || !inShiftWindow(e) || !isCashBank(e.bank)) return;
       expCash += Number(e.amount || 0);
     });
     const expected = K.round2(Number(shift.openingCash || 0) + salesCash + cashIn - cashOut - expCash);
-    return { salesCash: K.round2(salesCash), salesBank: K.round2(salesBank), cashIn: K.round2(cashIn), expCash: K.round2(expCash + cashOut), expected };
+    return {
+      salesCash: K.round2(salesCash),
+      salesBank: K.round2(salesBank),
+      cashIn: K.round2(cashIn),
+      expCash: K.round2(expCash + cashOut),
+      expected
+    };
   }
 
   function renderShiftsView(root) {
@@ -1627,13 +2020,18 @@
       <div class="cards-grid">
         ${(K.state.shifts || []).filter((s) => s.status === 'CLOSED').slice(0, 15).map((s) => `
           <div class="card">
-            <div class="card-row"><b>${K.esc(s.userName)} · ${K.esc(s.branch)}</b><span class="pill ${Math.abs(s.variance) <= 1 ? 'emerald' : 'rose'}">${s.variance >= 0 ? '+' : ''}${K.fmtNum(s.variance)}</span></div>
+            <div class="card-row"><b>${K.esc(s.userName)} · ${K.esc(s.branch)}</b><span class="pill ${Math.abs(s.variance) <= 0.01 ? 'emerald' : 'rose'}">${s.variance >= 0 ? '+' : ''}${K.fmtNum(s.variance)}</span></div>
             <div class="muted-sm">${K.esc(K.fmtDateDisplay(s.date))} · ${K.esc(K.L('የተቆጠረ', 'Counted'))}: ${K.esc(K.fmtMoney(s.countedCash))} / ${K.esc(K.fmtMoney(s.expectedCash))}</div>
           </div>`).join('')}
       </div>`;
   }
 
   function openStartShiftModal() {
+    const me = K.curUser();
+    if ((K.state.shifts || []).some((s) => s.status === 'OPEN' && K.sameId(s.userId, me.id))) {
+      K.ui?.toast(K.L('ንቁ ፈረቃ አስቀድሞ ተከፍቷል', 'An active shift is already open'), 'warn');
+      return;
+    }
     K.ui?.openModal(K.t('openShift'), `
       <div class="sub-card">
         <label class="lbl">${K.esc(K.L('የካዝና መነሻ ጥሬ ገንዘብ', 'Opening Cash Amount'))}</label>
@@ -1646,6 +2044,7 @@
 
   function confirmStartShift() {
     const me = K.curUser();
+    if ((K.state.shifts || []).some((s) => s.status === 'OPEN' && K.sameId(s.userId, me.id))) return;
     const br = K.state.branchScope !== 'all' ? K.state.branchScope : (K.state.branches[0]?.name || '');
     const amt = K.round2(Math.max(0, Number(document.getElementById('shOpenAmt')?.value || 0)));
     const note = (document.getElementById('shOpenNote')?.value || '').trim();
@@ -1693,6 +2092,47 @@
   const KoraTrade = {
     collectNotifications, openNotificationCenter,
     renderDashboard, renderTrade,
+    openBankTransferModal, saveBankTransfer,
+    openSaleReceiptModal, printSaleReceipt,
+    openProformaCenter, openProformaModal, saveProforma, convertProformaToSale, printProforma,
+    delProforma(id) {
+      K.state.quotations = (K.state.quotations || []).filter((q) => !K.sameId(q.id, id));
+      K.saveState(); openProformaCenter();
+    },
+    setProformaMeta(k, v) { if (proformaDraft) proformaDraft[k] = v; },
+    setProformaUnit(idx, mode) {
+      const l = proformaDraft?.lines[idx]; if (!l) return;
+      const it = K.state.inventory.find((x) => K.sameId(x.id, l.itemId)); if (!it) return;
+      const ps = Math.max(1, Number(it.packSize || 1));
+      if (mode === 'sub') { l.unitFactor = 1 / ps; l.unitLabel = K.getSubUnitLabel(it); l.price = K.round2(Number(it.sellPrice || 0) / ps); }
+      else { l.unitFactor = 1; l.unitLabel = K.getUnitLabel(it); l.price = Number(it.sellPrice || 0); }
+      renderProformaModal();
+    },
+    setProformaNum(idx, key, val) {
+      if (!proformaDraft?.lines[idx]) return;
+      proformaDraft.lines[idx][key] = Math.max(0, Number(val || 0));
+      const b = document.getElementById('pfTotBadge');
+      if (b) b.textContent = K.fmtMoney(calcProformaTotals().grand);
+    },
+    pickProformaItem(idx) {
+      K.ui?.openPicker((itemId) => {
+        const it = K.state.inventory.find((x) => K.sameId(x.id, itemId));
+        if (!it || !proformaDraft?.lines[idx]) return;
+        proformaDraft.lines[idx].itemId = it.id;
+        proformaDraft.lines[idx].unitFactor = 1;
+        proformaDraft.lines[idx].unitLabel = K.getUnitLabel(it);
+        proformaDraft.lines[idx].price = Number(it.sellPrice || 0);
+        renderProformaModal();
+      });
+    },
+    addProformaLine() {
+      const it = K.state.inventory[0]; if (!it || !proformaDraft) return;
+      const br = K.state.branchScope !== 'all' ? K.state.branchScope : (K.state.branches[0]?.name || '');
+      proformaDraft.lines.push({ itemId: it.id, branch: br, qty: 1, unitFactor: 1, unitLabel: K.getUnitLabel(it), price: Number(it.sellPrice || 0) });
+      renderProformaModal();
+    },
+    remProformaLine(idx) { if (proformaDraft && proformaDraft.lines.length > 1) { proformaDraft.lines.splice(idx, 1); renderProformaModal(); } },
+
     openSaleModal, submitSale, toggleSaleVoid,
     setSaleMeta(k, v) { if (saleDraft) saleDraft[k] = v; },
     toggleSaleFlag(k, v) { if (saleDraft) { saleDraft[k] = Boolean(v); renderSaleModal(); } },
@@ -1730,6 +2170,14 @@
     remSaleLine(idx) { if (saleDraft && saleDraft.lines.length > 1) { saleDraft.lines.splice(idx, 1); syncFirstSalePay(); renderSaleModal(); } },
     setSalePayMethod(idx, v) { if (saleDraft?.payments[idx]) { saleDraft.payments[idx].method = v; renderSaleModal(); } },
     setSalePayAmt(idx, v) { if (saleDraft?.payments[idx]) { saleDraft.payments[idx].amount = Math.max(0, Number(v || 0)); updateSaleBadges(); } },
+    matchSalePay() {
+      if (!saleDraft || !saleDraft.payments.length) return;
+      const last = saleDraft.payments.length - 1;
+      const otherCents = saleDraft.payments.slice(0, last).reduce((a, p) => a + toCents(p.amount), 0);
+      const grandCents = toCents(calcSaleTotals().grand);
+      saleDraft.payments[last].amount = Math.max(0, fromCents(grandCents - otherCents));
+      renderSaleModal();
+    },
     addSalePayRow() {
       if (!saleDraft) return;
       const tot = calcSaleTotals();
@@ -1742,12 +2190,29 @@
     openPurchaseModal, submitPurchase, receivePendingPurchase,
     setPurMeta(k, v) { if (purDraft) purDraft[k] = v; },
     setPurExtra(k, v) { if (purDraft) { purDraft[k] = Math.max(0, Number(v || 0)); syncFirstPurPay(); updatePurBadges(); } },
+    setPurUnitMode(idx, mode) {
+      const l = purDraft?.lines[idx]; if (!l) return;
+      const it = K.state.inventory.find((x) => K.sameId(x.id, l.itemId)); if (!it) return;
+      const ps = Math.max(1, Number(it.packSize || 1));
+      if (mode === 'sub') {
+        l.unitFactor = 1 / ps; l.unitLabel = K.getSubUnitLabel(it);
+        l.unitCost = K.round2(Number(it.landedCost || 0) / ps);
+        l.sellPrice = K.round2(Number(it.sellPrice || 0) / ps);
+      } else {
+        l.unitFactor = 1; l.unitLabel = K.getUnitLabel(it);
+        l.unitCost = Number(it.landedCost || 0);
+        l.sellPrice = Number(it.sellPrice || 0);
+      }
+      syncFirstPurPay(); renderPurModal();
+    },
     setPurNum(idx, k, v) { if (purDraft?.lines[idx]) { purDraft.lines[idx][k] = Math.max(0, Number(v || 0)); syncFirstPurPay(); updatePurBadges(); } },
     pickPurItem(idx) {
       K.ui?.openPicker((itemId) => {
         const it = K.state.inventory.find((x) => K.sameId(x.id, itemId));
         if (!it || !purDraft?.lines[idx]) return;
         purDraft.lines[idx].itemId = it.id;
+        purDraft.lines[idx].unitFactor = 1;
+        purDraft.lines[idx].unitLabel = K.getUnitLabel(it);
         purDraft.lines[idx].unitCost = Number(it.landedCost || 0);
         purDraft.lines[idx].sellPrice = Number(it.sellPrice || 0);
         syncFirstPurPay(); renderPurModal();
@@ -1755,19 +2220,27 @@
     },
     addPurLine() {
       const it = K.state.inventory[0]; if (!it || !purDraft) return;
-      purDraft.lines.push({ itemId: it.id, qty: 10, unitCost: Number(it.landedCost || 0), sellPrice: Number(it.sellPrice || 0) });
+      purDraft.lines.push({ itemId: it.id, qty: 10, unitFactor: 1, unitLabel: K.getUnitLabel(it), unitCost: Number(it.landedCost || 0), sellPrice: Number(it.sellPrice || 0) });
       syncFirstPurPay(); renderPurModal();
     },
     remPurLine(idx) { if (purDraft && purDraft.lines.length > 1) { purDraft.lines.splice(idx, 1); syncFirstPurPay(); renderPurModal(); } },
     setPurPayMethod(idx, v) { if (purDraft?.payments[idx]) { purDraft.payments[idx].method = v; renderPurModal(); } },
     setPurPayAmt(idx, v) { if (purDraft?.payments[idx]) { purDraft.payments[idx].amount = Math.max(0, Number(v || 0)); updatePurBadges(); } },
+    matchPurPay() {
+      if (!purDraft || !purDraft.payments.length) return;
+      const last = purDraft.payments.length - 1;
+      const otherCents = purDraft.payments.slice(0, last).reduce((a, p) => a + toCents(p.amount), 0);
+      const grandCents = toCents(calcPurTotals().grand);
+      purDraft.payments[last].amount = Math.max(0, fromCents(grandCents - otherCents));
+      renderPurModal();
+    },
     addPurPayRow() { if (purDraft) { purDraft.payments.push({ method: K.t('creditMethod'), amount: Math.max(0, calcPurTotals().rem) }); renderPurModal(); } },
     remPurPay(idx) { if (purDraft && purDraft.payments.length > 1) { purDraft.payments.splice(idx, 1); renderPurModal(); } },
 
     openApproveFinModal, confirmApproveFin,
     openCreditModal, saveNewCredit, openCreditActionModal, confirmCreditAction, remindCreditParty,
     openStartShiftModal, confirmStartShift, openCloseShiftModal, confirmCloseShift,
-    clearDrafts() { saleDraft = null; purDraft = null; finApproveDraft = null; }
+    clearDrafts() { saleDraft = null; purDraft = null; finApproveDraft = null; proformaDraft = null; }
   };
 
   K.mod.trade = KoraTrade;
