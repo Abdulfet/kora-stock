@@ -44,6 +44,7 @@
   let selectedOrderId = null;
   let cachedRoutes = [];
   let selectedRouteIdx = 0;
+  let routeReqSeq = 0;
   let pickerCoords = { lat: 8.9974, lng: 38.7892 };
   let podPhotoDraft = '';
 
@@ -490,7 +491,7 @@
         it.branchStock[br] = endBal;
         itemsSnap.push({ itemId: it.id, name: it.name, qty: Number(b.qty), unit: K.getUnitLabel(it), remark: b.remark || '' });
         K.state.warehouseLedger.push({
-          id: 'wl_' + Date.now() + '_' + idx, docNo, type: 'IN', status: 'valid', branch: br,
+          id: 'wl_' + K.uuid(), docNo, type: 'IN', status: 'valid', branch: br,
           itemId: it.id, itemName: it.name, unit: K.getUnitLabel(it), loc: it.zoneCode || 'A-01',
           openBal, inQty: Number(b.qty), outQty: 0, endBal,
           party: entryForm.party || '-', ref: `${entryForm.driver || '-'} / ${entryForm.plate || '-'}`,
@@ -504,7 +505,7 @@
       if (brObj && dn > Number(brObj.seq || 0)) brObj.seq = dn;
 
       K.state.pendingFinanceDeliveries.unshift({
-        id: 'pfd_' + Date.now(), docNo, supplier: entryForm.party || '-', branch: br,
+        id: 'pfd_' + K.uuid(), docNo, supplier: entryForm.party || '-', branch: br,
         fiscalNo: entryForm.fiscal || '', poNo: entryForm.po || '',
         driver: entryForm.driver || '', plate: entryForm.plate || '',
         attRef: photoId, sigRef: sigId, items: itemsSnap, status: 'PENDING_FINANCE', date: today
@@ -548,7 +549,7 @@
           const endBal = K.round4(dir === 'IN' ? openBal + Number(l.qty) : Math.max(0, openBal - Number(l.qty)));
           it.branchStock[br] = endBal;
           K.state.warehouseLedger.push({
-            id: 'wl_' + Date.now() + '_' + idx, docNo, type: dir, status: 'valid', branch: br,
+            id: 'wl_' + K.uuid(), docNo, type: dir, status: 'valid', branch: br,
             itemId: it.id, itemName: it.name, unit: K.getUnitLabel(it), loc: it.zoneCode || 'A-01',
             openBal, inQty: dir === 'IN' ? Number(l.qty) : 0, outQty: dir === 'OUT' ? Number(l.qty) : 0, endBal,
             party: hdr.party || '-',
@@ -606,7 +607,7 @@
         it.branchStock[fromBr] = endBal;
         itemsSnap.push({ itemId: it.id, name: it.name, unit: K.getUnitLabel(it), sentQty: Number(b.qty), receivedQty: 0 });
         K.state.warehouseLedger.push({
-          id: 'wl_' + Date.now() + '_' + idx, docNo: trNo, type: 'OUT', status: 'valid', branch: fromBr,
+          id: 'wl_' + K.uuid(), docNo: trNo, type: 'OUT', status: 'valid', branch: fromBr,
           itemId: it.id, itemName: it.name, unit: K.getUnitLabel(it), loc: it.zoneCode || 'A-01',
           openBal, inQty: 0, outQty: Number(b.qty), endBal, party: toBr,
           ref: `${entryForm.driver || '-'} / ${entryForm.plate || '-'}`, reason: 'TRANSFER_OUT', date: today
@@ -614,7 +615,7 @@
       });
 
       K.state.branchTransfers.unshift({
-        id: 'trf_' + Date.now(), transferNo: trNo, fromBranch: fromBr, toBranch: toBr,
+        id: 'trf_' + K.uuid(), transferNo: trNo, fromBranch: fromBr, toBranch: toBr,
         driver: entryForm.driver || '', plate: entryForm.plate || '', note: entryForm.note || '',
         items: itemsSnap, status: 'IN_TRANSIT', date: today
       });
@@ -641,14 +642,15 @@
           </div>`).join('')}
       </div>`, `
       <button type="button" class="btn muted" onclick="Kora.ui.closeModal()">${K.esc(K.t('cancel'))}</button>
-      <button type="button" class="btn emerald" onclick="KoraOps.confirmReceiveTransfer('${K.escJs(tr.id)}')">${K.esc(K.t('receiveNow'))}</button>`);
+      <button type="button" class="btn emerald" onclick="KoraOps.confirmReceiveTransfer('${K.escJs(tr.id)}',this)">${K.esc(K.t('receiveNow'))}</button>`);
   }
 
-  function confirmReceiveTransfer(trId) {
-    const tr = (K.state.branchTransfers || []).find((x) => K.sameId(x.id, trId));
-    if (!tr || tr.status !== 'IN_TRANSIT') return;
-    const today = K.todayEatIso();
-    if (K.isDateLocked(tr.toBranch, today)) { K.ui?.toast(K.t('errPeriodLocked'), 'err'); return; }
+  function confirmReceiveTransfer(trId, btn = null) {
+    const run = async () => {
+      const tr = (K.state.branchTransfers || []).find((x) => K.sameId(x.id, trId));
+      if (!tr || tr.status !== 'IN_TRANSIT') return;
+      const today = K.todayEatIso();
+      if (K.isDateLocked(tr.toBranch, today)) { K.ui?.toast(K.t('errPeriodLocked'), 'err'); return; }
     const vals = Array.from(document.querySelectorAll('.tr-rec-inp')).map((el) => Math.max(0, Number(el.value || 0)));
     let hasDiff = false;
 
@@ -664,18 +666,21 @@
       const endBal = K.round4(openBal + rec);
       it.branchStock[tr.toBranch] = endBal;
       K.state.warehouseLedger.push({
-        id: 'wl_' + Date.now() + '_' + idx, docNo: tr.transferNo, type: 'IN', status: 'valid', branch: tr.toBranch,
+        id: 'wl_' + K.uuid(), docNo: tr.transferNo, type: 'IN', status: 'valid', branch: tr.toBranch,
         itemId: it.id, itemName: it.name, unit: x.unit || K.getUnitLabel(it), loc: it.zoneCode || 'A-01',
         openBal, inQty: rec, outQty: 0, endBal, party: tr.fromBranch,
         ref: `${tr.driver || '-'} / ${tr.plate || '-'}`, reason: 'TRANSFER_IN', date: today
       });
     });
 
-    tr.status = 'RECEIVED';
-    tr.receivedDate = today;
-    K.logAudit('TRANSFER_IN', tr.transferNo, `${tr.toBranch}${hasDiff ? ' (SHORTAGE)' : ''}`);
-    K.saveState(); K.ui?.closeModal(); K.ui?.renderAll();
-    K.ui?.toast(hasDiff ? K.L('ተረክቧል (ጉድለት ተመዝግቧል)', 'Received with discrepancy') : K.t('savedOk'), hasDiff ? 'warn' : 'ok');
+      tr.status = 'RECEIVED';
+      tr.receivedDate = today;
+      K.logAudit('TRANSFER_IN', tr.transferNo, `${tr.toBranch}${hasDiff ? ' (SHORTAGE)' : ''}`);
+      K.saveState(); K.ui?.closeModal(); K.ui?.renderAll();
+      K.ui?.toast(hasDiff ? K.L('ተረክቧል (ጉድለት ተመዝግቧል)', 'Received with discrepancy') : K.t('savedOk'), hasDiff ? 'warn' : 'ok');
+    };
+    if (K.ui?.withBusy) K.ui.withBusy(btn, run);
+    else run();
   }
 
   // ---------------------------------------------------------------------------
@@ -1767,7 +1772,7 @@
     if (ctx.sub === 'free') {
       const tot = sumStrokes(ctx.strokes);
       if (tot <= 0) return;
-      K.state.tally.logs.push({ id: 'tl_' + Date.now(), item: K.state.tally.free.label || K.t('sFreeCount'), qty: tot, date: today, time: K.nowEatTime() });
+      K.state.tally.logs.push({ id: 'tl_' + K.uuid(), item: K.state.tally.free.label || K.t('sFreeCount'), qty: tot, date: today, time: K.nowEatTime() });
       K.state.tally.free.strokes = [];
       K.saveState();
       K.ui?.renderView();
@@ -1792,7 +1797,7 @@
         if (!it.branchStock) it.branchStock = {};
         it.branchStock[br] = counted;
         K.state.warehouseLedger.push({
-          id: 'wl_' + Date.now(), docNo: K.nextDocSeq('ADJ'), type: 'ADJ', status: 'valid', branch: br,
+          id: 'wl_' + K.uuid(), docNo: K.nextDocSeq('ADJ'), type: 'ADJ', status: 'valid', branch: br,
           itemId: it.id, itemName: it.name, unit: K.getUnitLabel(it), loc: it.zoneCode || 'A-01',
           openBal: sysBal, inQty: diff > 0 ? diff : 0, outQty: diff < 0 ? Math.abs(diff) : 0, endBal: counted,
           party: K.curUser().name, ref: K.t('sAudit'), date: today
@@ -1801,7 +1806,7 @@
         K.ui?.toast(K.t('savedOk'), 'ok');
       } else {
         K.state.pendingApprovals.unshift({
-          id: 'ap_' + Date.now(), itemId: it.id, itemName: it.name, branch: br,
+          id: 'ap_' + K.uuid(), itemId: it.id, itemName: it.name, branch: br,
           sysBal, counted, diff, requestedBy: K.curUser().name, date: today
         });
         K.logAudit('AUDIT_REQUESTED', it.name, `${br}: ${sysBal} ➔ ${counted}`);
@@ -1847,6 +1852,7 @@
   // 6. Transport 2.0 (OSRM Routing, Alternatives, Pin Picker, Digital Signature POD)
   // ---------------------------------------------------------------------------
   function destroyLeafletMap() {
+    routeReqSeq++;
     if (leafletMap) { try { leafletMap.remove(); } catch {} leafletMap = null; routeLayerGroup = null; }
   }
 
@@ -2192,7 +2198,7 @@
     const brObj = K.state.branches.find((b) => b.name === pick) || K.state.branches[0];
     const orderNo = K.nextDocSeq('DSP');
     const ord = {
-      id: 'dsp_' + Date.now(), orderNo, item, qty: (document.getElementById('ordQty')?.value || '1').trim(),
+      id: 'dsp_' + K.uuid(), orderNo, item, qty: (document.getElementById('ordQty')?.value || '1').trim(),
       pickup: pick, dropoff: drop, fee: Math.max(0, Number(document.getElementById('ordFee')?.value || 0)),
       fuelCost: 0, driverCost: 0,
       pickupLat: brObj?.lat || 8.9125, pickupLng: brObj?.lng || 38.7652,
@@ -2303,7 +2309,7 @@
     const plate = (document.getElementById('flPlt')?.value || '').trim();
     if (!driver || !plate) return;
     K.state.fleet.push({
-      id: 'fl_' + Date.now(), driver, plate,
+      id: 'fl_' + K.uuid(), driver, plate,
       phone: (document.getElementById('flPh')?.value || '').trim(),
       type: (document.getElementById('flTp')?.value || 'FSR').trim(),
       online: true, lat: 8.985, lng: 38.765
@@ -2360,8 +2366,11 @@
 
     routeLayerGroup = Lf.layerGroup().addTo(leafletMap);
     if (activeOrd) {
+      const reqId = ++routeReqSeq;
       selectedRouteIdx = 0;
-      cachedRoutes = await fetchRoadRoutes(activeOrd.pickupLat, activeOrd.pickupLng, activeOrd.dropLat, activeOrd.dropLng);
+      const fetched = await fetchRoadRoutes(activeOrd.pickupLat, activeOrd.pickupLng, activeOrd.dropLat, activeOrd.dropLng);
+      if (reqId !== routeReqSeq || !leafletMap || !routeLayerGroup) return;
+      cachedRoutes = fetched;
       drawRoutesOnMap(Lf, activeOrd);
     }
   }
@@ -2422,7 +2431,7 @@
       const br = getEntryBranch();
       let tk = getActiveTicket();
       if (!tk || tk.dir !== (entryMode === 'IN' ? 'IN' : 'OUT')) {
-        tk = { id: 'tk_' + Date.now(), dir: entryMode === 'IN' ? 'IN' : 'OUT', docNo: entryForm.docNo || K.getSuggestedBranchDoc(br), party: entryForm.party || '', branch: br, activeItemKey: '', items: [] };
+        tk = { id: 'tk_' + K.uuid(), dir: entryMode === 'IN' ? 'IN' : 'OUT', docNo: entryForm.docNo || K.getSuggestedBranchDoc(br), party: entryForm.party || '', branch: br, activeItemKey: '', items: [] };
         K.state.tally.tickets.push(tk);
         K.state.tally.activeTicketId = tk.id;
       }
@@ -2497,7 +2506,7 @@
       let tk = getActiveTicket();
       if (!tk) {
         const br = getEntryBranch();
-        tk = { id: 'tk_' + Date.now(), dir: 'OUT', docNo: K.getSuggestedBranchDoc(br), party: '', branch: br, activeItemKey: '', items: [] };
+        tk = { id: 'tk_' + K.uuid(), dir: 'OUT', docNo: K.getSuggestedBranchDoc(br), party: '', branch: br, activeItemKey: '', items: [] };
         K.state.tally.tickets.push(tk);
         K.state.tally.activeTicketId = tk.id;
       }

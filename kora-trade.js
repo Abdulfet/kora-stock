@@ -79,10 +79,13 @@
     const approvals = K.hasPerm('approve')
       ? (K.state.pendingApprovals || []).filter((a) => matchBr(a.branch))
       : [];
+    const leaves = (K.isOwner() || K.hasPerm('approve'))
+      ? (K.state.hr?.leaves || []).filter((lv) => lv.status === 'PENDING')
+      : [];
     const gatePasses = (K.state.gatePasses || []).filter((g) => g.status === 'ISSUED' && matchBr(g.branch));
 
-    const total = loads.length + inbound.length + transfers.length + finPend.length + payables.length + approvals.length;
-    return { loads, inbound, transfers, finPend, payables, approvals, gatePasses, total };
+    const total = loads.length + inbound.length + transfers.length + finPend.length + payables.length + approvals.length + leaves.length;
+    return { loads, inbound, transfers, finPend, payables, approvals, leaves, gatePasses, total };
   }
 
   function openNotificationCenter() {
@@ -164,6 +167,21 @@
                 <div class="muted-sm">${K.esc(K.fmtMoney(c.approvedAmt || (c.total - c.paid)))}</div>
               </div>
               <button type="button" class="btn emerald sm" onclick="Kora.ui.closeModal();KoraTrade.openCreditActionModal('${K.escJs(c.id)}','pay')">${K.esc(K.t('executePay'))}</button>
+            </div>`).join('')}
+        </div>`);
+    }
+
+    if (n.leaves.length) {
+      secs.push(`
+        <div class="sub-card">
+          <b style="color:var(--amber);">${K.esc(K.L('የፍቃድ ጥያቄዎች', 'Leave Requests'))} (${n.leaves.length})</b>
+          ${n.leaves.map((lv) => `
+            <div class="notif-item warn">
+              <div style="min-width:0;">
+                <b>${K.esc(lv.userName)} · ${K.esc(lv.kind)} (${lv.days}${K.esc(K.L('ቀ', 'd'))})</b>
+                <div class="muted-sm">${K.esc(K.fmtDateDisplay(lv.fromDate))} ➔ ${K.esc(K.fmtDateDisplay(lv.toDate))}</div>
+              </div>
+              <button type="button" class="btn teal sm" onclick="Kora.ui.closeModal();Kora.ui.openSetup('approvals')">${K.esc(K.t('confirm'))}</button>
             </div>`).join('')}
         </div>`);
     }
@@ -355,9 +373,12 @@
       K.ui?.toast(K.L('ሁለት የተለያዩ ሂሳቦች እና ትክክለኛ መጠን ያስገቡ', 'Select two different accounts and valid amount'), 'err');
       return;
     }
+    const today = K.todayEatIso();
+    const lockBr = K.state.branchScope !== 'all' ? K.state.branchScope : (K.state.branches[0]?.name || '');
+    if (lockBr && K.isDateLocked(lockBr, today)) { K.ui?.toast(K.t('errPeriodLocked'), 'err'); return; }
     const docNo = K.nextDocSeq('BTF');
     K.state.bankTransfers.unshift({
-      id: 'bt_' + Date.now(), docNo, fromBank, toBank, amount, note,
+      id: 'bt_' + K.uuid(), docNo, fromBank, toBank, amount, note,
       status: 'valid', date: K.todayEatIso(), createdTs: Date.now(), by: K.curUser().name
     });
     K.logAudit('BANK_TRANSFER', docNo, `${fromBank} ➔ ${toBank}: ${K.fmtMoney(amount)}`);
@@ -844,6 +865,7 @@
     if (!html) return;
     const w = window.open('', '_blank');
     if (!w) { K.ui?.toast(K.L('Popup ተዘግቷል', 'Popup blocked'), 'warn'); return; }
+    try { w.opener = null; } catch {}
     w.document.open();
     w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${K.esc(invNo)}</title><style>body{margin:16px;background:#fff;color:#0f172a;}</style></head><body>${html}<script>window.onload=function(){setTimeout(function(){window.print();},220);};<\/script></body></html>`);
     w.document.close();
@@ -948,7 +970,7 @@
       return { ...l, itemName: it ? it.name : '-', total: fromCents(Math.round(Number(l.qty || 0) * toCents(l.price))) };
     });
     K.state.quotations.unshift({
-      id: 'qtn_' + Date.now(), qtnNo, customer: (proformaDraft.customer || '').trim() || '-',
+      id: 'qtn_' + K.uuid(), qtnNo, customer: (proformaDraft.customer || '').trim() || '-',
       note: (proformaDraft.note || '').trim(), lines,
       subtotal: tot.sub, vatAmt: tot.vat, grandTotal: tot.grand,
       converted: false, date: K.todayEatIso(), by: K.curUser().name
@@ -986,6 +1008,7 @@
     if (!pf) return;
     const w = window.open('', '_blank');
     if (!w) { K.ui?.toast(K.L('Popup ተዘግቷል', 'Popup blocked'), 'warn'); return; }
+    try { w.opener = null; } catch {}
     const html = `
       <div style="background:#fff;color:#0f172a;padding:20px;font-family:system-ui,Arial,sans-serif;">
         <h2 style="margin:0 0 4px;">${K.esc(K.getOrgName())} — ${K.esc(K.L('ፕሮፎርማ / የዋጋ ማቅረቢያ', 'PROFORMA INVOICE'))}</h2>
@@ -1237,7 +1260,7 @@
         const lineProfit = K.round2(lineSub - lineCost);
 
         K.state.salesLedger.push({
-          id: 'sl_' + nowTs + '_' + idx,
+          id: 'sl_' + K.uuid(),
           invNo, branchDoc: brDoc, customer: custName, branch: l.branch,
           itemId: it.id, itemName: it.name, qty: Number(l.qty),
           orderedQty: baseQty, dispatchedQty: saleDraft.direct ? baseQty : 0,
@@ -1255,7 +1278,7 @@
       const creditAmt = K.round2(saleDraft.payments.filter((p) => isCreditMethod(p.method)).reduce((a, p) => a + Number(p.amount || 0), 0));
       if (creditAmt > 0) {
         K.state.creditLedger.unshift({
-          id: 'cr_' + nowTs, docNo: invNo, branch: firstBr, party: custName, type: 'receivable',
+          id: 'cr_' + K.uuid(), docNo: invNo, branch: firstBr, party: custName, type: 'receivable',
           items: names.join(', '), total: tot.grand, paid: K.round2(Math.max(0, tot.grand - creditAmt)),
           dueDate: saleDraft.dueDate || K.todayEatIso(14), status: 'open', approvedAmt: 0, approvedBank: '', ftRef: ''
         });
@@ -1269,7 +1292,7 @@
       if (saleDraft.needsDispatch) {
         const brObj = K.state.branches.find((b) => b.name === firstBr) || K.state.branches[0];
         K.state.dispatchOrders.unshift({
-          id: 'dsp_' + nowTs, orderNo: K.nextDocSeq('DSP'), invNo,
+          id: 'dsp_' + K.uuid(), orderNo: K.nextDocSeq('DSP'), invNo,
           item: names.join(', '), qty: String(saleDraft.lines.length),
           pickup: firstBr, dropoff: (saleDraft.dropoff || '').trim() || custName,
           fee: 0, fuelCost: 0, driverCost: 0, status: 'open', driver: '', plate: '',
@@ -1331,7 +1354,7 @@
             it.branchStock[l.branch] = next;
             touchedChains.add(`${l.branch}|${it.id}`);
             K.state.warehouseLedger.push({
-              id: 'wl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+              id: 'wl_' + K.uuid(),
               docNo: l.branchDoc || invNo, type: makeVoid ? 'IN' : 'OUT', status: 'valid',
               branch: l.branch, itemId: it.id, itemName: it.name, unit: K.getUnitLabel(it),
               loc: it.zoneCode || 'A-01', openBal: prev,
@@ -1396,7 +1419,7 @@
       tk.activeItemId = items[0]?.itemId || '';
     } else {
       tk = {
-        id: 'tk_' + Date.now(), dir: 'OUT', docNo: head.branchDoc || invNo,
+        id: 'tk_' + K.uuid(), dir: 'OUT', docNo: head.branchDoc || invNo,
         party: head.customer, branch: head.branch, linkedSaleInv: invNo,
         activeItemKey: items[0]?.lineKey || '', activeItemId: items[0]?.itemId || '', items
       };
@@ -1476,7 +1499,7 @@
       loadedAny = true;
 
       K.state.warehouseLedger.push({
-        id: 'wl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+        id: 'wl_' + K.uuid(),
         docNo: s.branchDoc || invNo, type: 'OUT', status: 'valid', branch: s.branch,
         itemId: it.id, itemName: it.name, unit: K.getUnitLabel(it), loc: it.zoneCode || 'A-01',
         openBal: curBal, inQty: 0, outQty: req, endBal: nextBal,
@@ -1493,7 +1516,7 @@
     Object.entries(byBranch).forEach(([brName, items]) => {
       const passCode = String(1000 + Math.floor(Math.random() * 9000));
       K.state.gatePasses.unshift({
-        id: 'gp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 4),
+        id: 'gp_' + K.uuid(),
         passNo: K.nextDocSeq('GP'), passCode, docNo: invNo,
         party: lines[0].customer, branch: brName, driver, plate,
         items, status: 'ISSUED', sigRef: sigId || '', date: today
@@ -1672,7 +1695,7 @@
         const lineTot = K.round2(baseQty * baseLandedUnit);
 
         K.state.purchasesLedger.push({
-          id: 'pl_' + nowTs + '_' + idx, purNo, branchDoc: brDoc, supplier: supName,
+          id: 'pl_' + K.uuid(), purNo, branchDoc: brDoc, supplier: supName,
           branch: purDraft.branch, itemId: it.id, itemName: it.name,
           qty: Number(l.qty), baseQty, unitFactor: uf,
           unit: l.unitLabel || K.getUnitLabel(it), unitCost: Number(l.unitCost || 0),
@@ -1689,7 +1712,7 @@
       const crAmt = K.round2(purDraft.payments.filter((p) => isCreditMethod(p.method)).reduce((a, p) => a + Number(p.amount || 0), 0));
       if (crAmt > 0) {
         K.state.creditLedger.unshift({
-          id: 'cr_' + nowTs, docNo: purNo, branch: purDraft.branch, party: supName, type: 'payable',
+          id: 'cr_' + K.uuid(), docNo: purNo, branch: purDraft.branch, party: supName, type: 'payable',
           items: names.join(', '), total: tot.grand, paid: K.round2(Math.max(0, tot.grand - crAmt)),
           dueDate: purDraft.dueDate || K.todayEatIso(15), status: 'open', approvedAmt: 0, approvedBank: '', ftRef: ''
         });
@@ -1700,32 +1723,35 @@
     });
   }
 
-  function receivePendingPurchase(purId) {
-    const p = (K.state.purchasesLedger || []).find((x) => K.sameId(x.id, purId));
-    if (!p || p.status !== 'pending') return;
-    const today = K.todayEatIso();
-    if (K.isDateLocked(p.branch, today)) { K.ui?.toast(K.t('errPeriodLocked'), 'err'); return; }
-    const it = K.state.inventory.find((x) => K.sameId(x.id, p.itemId));
-    if (!it) return;
+  function receivePendingPurchase(purId, btn = null) {
+    const run = async () => {
+      const p = (K.state.purchasesLedger || []).find((x) => K.sameId(x.id, purId));
+      if (!p || p.status !== 'pending') return;
+      const today = K.todayEatIso();
+      if (K.isDateLocked(p.branch, today)) { K.ui?.toast(K.t('errPeriodLocked'), 'err'); return; }
+      const it = K.state.inventory.find((x) => K.sameId(x.id, p.itemId));
+      if (!it) return;
 
-    const addBaseQty = K.round4(Number(p.baseQty ?? (Number(p.qty || 0) * Number(p.unitFactor || 1))));
-    if (!it.branchStock) it.branchStock = {};
-    const openBal = K.getItemStock(it, p.branch);
-    // Compute WAC BEFORE adding new base stock!
-    if (Number(p.landedUnit || 0) > 0) it.landedCost = K.computeWAC(it, addBaseQty, p.landedUnit);
-    if (Number(p.sellPrice || 0) > 0) it.sellPrice = Number(p.sellPrice);
-    const endBal = K.round4(openBal + addBaseQty);
-    it.branchStock[p.branch] = endBal;
-    p.status = 'received';
+      const addBaseQty = K.round4(Number(p.baseQty ?? (Number(p.qty || 0) * Number(p.unitFactor || 1))));
+      if (!it.branchStock) it.branchStock = {};
+      const openBal = K.getItemStock(it, p.branch);
+      if (Number(p.landedUnit || 0) > 0) it.landedCost = K.computeWAC(it, addBaseQty, p.landedUnit);
+      if (Number(p.sellPrice || 0) > 0) it.sellPrice = Number(p.sellPrice);
+      const endBal = K.round4(openBal + addBaseQty);
+      it.branchStock[p.branch] = endBal;
+      p.status = 'received';
 
-    K.state.warehouseLedger.push({
-      id: 'wl_' + Date.now(), docNo: p.branchDoc || p.purNo, type: 'IN', status: 'valid',
-      branch: p.branch, itemId: it.id, itemName: it.name, unit: K.getUnitLabel(it), loc: it.zoneCode || 'A-01',
-      openBal, inQty: addBaseQty, outQty: 0, endBal, party: p.supplier, ref: p.purNo, date: today
-    });
+      K.state.warehouseLedger.push({
+        id: 'wl_' + K.uuid(), docNo: p.branchDoc || p.purNo, type: 'IN', status: 'valid',
+        branch: p.branch, itemId: it.id, itemName: it.name, unit: K.getUnitLabel(it), loc: it.zoneCode || 'A-01',
+        openBal, inQty: addBaseQty, outQty: 0, endBal, party: p.supplier, ref: p.purNo, date: today
+      });
 
-    K.logAudit('PURCHASE_RECEIVED', p.purNo, `${it.name} +${addBaseQty} (WAC: ${it.landedCost})`);
-    K.saveState(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
+      K.logAudit('PURCHASE_RECEIVED', p.purNo, `${it.name} +${addBaseQty} (WAC: ${it.landedCost})`);
+      K.saveState(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
+    };
+    if (K.ui?.withBusy) K.ui.withBusy(btn, run);
+    else run();
   }
 
   function openApproveFinModal(delId) {
@@ -1795,7 +1821,7 @@
         if (sells[i] > 0) it.sellPrice = sells[i];
       }
       const pl = {
-        id: 'pl_' + nowTs + '_' + i, purNo: d.docNo, branchDoc: d.docNo, supplier: d.supplier,
+        id: 'pl_' + K.uuid(), purNo: d.docNo, branchDoc: d.docNo, supplier: d.supplier,
         branch: d.branch, itemId: x.itemId, itemName: x.name, qty: Number(x.qty), baseQty: Number(x.qty),
         unitFactor: 1, unit: x.unit || '', unitCost: costs[i] || 0,
         freight: i === 0 ? freight : 0, labor: i === 0 ? labor : 0,
@@ -1810,7 +1836,7 @@
 
     if (isCreditMethod(method) && grand > 0) {
       K.state.creditLedger.unshift({
-        id: 'cr_' + nowTs, docNo: d.docNo, branch: d.branch, party: d.supplier, type: 'payable',
+        id: 'cr_' + K.uuid(), docNo: d.docNo, branch: d.branch, party: d.supplier, type: 'payable',
         items: (d.items || []).map((x) => x.name).join(', '), total: grand, paid: 0,
         dueDate, status: 'open', approvedAmt: 0, approvedBank: '', ftRef: ''
       });
@@ -1860,7 +1886,7 @@
     if (!party || total <= 0) { K.ui?.toast(K.t('errNeedCustomer'), 'warn'); return; }
     const docNo = K.nextDocSeq('CRD');
     K.state.creditLedger.unshift({
-      id: 'cr_' + Date.now(), docNo,
+      id: 'cr_' + K.uuid(), docNo,
       branch: document.getElementById('crBr')?.value || K.state.branches[0]?.name || '',
       party, type,
       items: (document.getElementById('crItems')?.value || '').trim() || '-',
@@ -1908,6 +1934,8 @@
     }
 
     const today = K.todayEatIso();
+    const lockBr = c.branch || (K.state.branchScope !== 'all' ? K.state.branchScope : (K.state.branches[0]?.name || ''));
+    if (action !== 'approve' && lockBr && K.isDateLocked(lockBr, today)) { K.ui?.toast(K.t('errPeriodLocked'), 'err'); return; }
     const nowTs = Date.now();
     if (action === 'approve') {
       if (!K.hasPerm('approve')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
@@ -1921,11 +1949,11 @@
       c.approvedAmt = 0;
       c.status = c.paid >= c.total - 0.01 ? 'settled' : 'open';
       K.state.cashLedger.unshift({
-        id: 'tx_' + nowTs, docNo: c.docNo, dir: 'OUT', bank: c.approvedBank || bank,
+        id: 'tx_' + K.uuid(), docNo: c.docNo, dir: 'OUT', bank: c.approvedBank || bank,
         branch: c.branch || '', party: c.party, amount: payAmt, ftRef: ft,
         note: `${K.t('executePay')}: ${c.party}`, status: 'valid', date: today, createdTs: nowTs, recordedBy: K.curUser().name
       });
-      if (ft) K.state.ftRefs.unshift({ id: 'ft_' + nowTs, refNo: ft, bank: c.approvedBank || bank, amount: payAmt, party: c.party, date: today, by: K.curUser().name });
+      if (ft) K.state.ftRefs.unshift({ id: 'ft_' + K.uuid(), refNo: ft, bank: c.approvedBank || bank, amount: payAmt, party: c.party, date: today, by: K.curUser().name });
       K.logAudit('CREDIT_PAY', c.docNo, `${c.party} · ${K.fmtMoney(payAmt)}`);
     } else if (action === 'collect') {
       if (!K.hasPerm('banks') && !K.hasPerm('pay') && !K.hasPerm('sellPrice')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
@@ -1933,11 +1961,11 @@
       if (ft) c.ftRef = ft;
       c.status = c.paid >= c.total - 0.01 ? 'settled' : 'open';
       K.state.cashLedger.unshift({
-        id: 'tx_' + nowTs, docNo: c.docNo, dir: 'IN', bank,
+        id: 'tx_' + K.uuid(), docNo: c.docNo, dir: 'IN', bank,
         branch: c.branch || '', party: c.party, amount: amt, ftRef: ft,
         note: `${K.t('collectPay')}: ${c.party}`, status: 'valid', date: today, createdTs: nowTs, recordedBy: K.curUser().name
       });
-      if (ft) K.state.ftRefs.unshift({ id: 'ft_' + nowTs, refNo: ft, bank, amount: amt, party: c.party, date: today, by: K.curUser().name });
+      if (ft) K.state.ftRefs.unshift({ id: 'ft_' + K.uuid(), refNo: ft, bank, amount: amt, party: c.party, date: today, by: K.curUser().name });
       K.logAudit('CREDIT_COLLECT', c.docNo, `${c.party} · ${K.fmtMoney(amt)}`);
     }
 
@@ -2049,7 +2077,7 @@
     const amt = K.round2(Math.max(0, Number(document.getElementById('shOpenAmt')?.value || 0)));
     const note = (document.getElementById('shOpenNote')?.value || '').trim();
     K.state.shifts.unshift({
-      id: 'sh_' + Date.now(), userId: me.id, userName: me.name, branch: br,
+      id: 'sh_' + K.uuid(), userId: me.id, userName: me.name, branch: br,
       openingCash: amt, status: 'OPEN', note, date: K.todayEatIso(), openedTs: Date.now()
     });
     K.logAudit('SHIFT_OPEN', me.name, K.fmtMoney(amt));

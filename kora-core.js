@@ -7,7 +7,7 @@
   'use strict';
 
   const CONFIG = {
-    VERSION: 'v36',
+    VERSION: 'v37',
     SUPABASE_URL: 'https://dawnjbtjcpkxowxwucqm.supabase.co',
     SUPABASE_ANON_KEY: 'sb_publishable_Fm6k5BTjEScJbz-4p4SwJA_TGK8uPV6',
     NOTIFY_FUNCTION: 'kora-notify',
@@ -563,6 +563,8 @@
       gridHidden: { stock: [], finance: [] },
       gridCellData: {},
       gridViews: [],
+      hr: { schedules: [], leaves: [], advances: [], payrolls: [] },
+      runtimeErrors: [],
       docCounters: { INV: 1001, QTN: 100, PUR: 2001, DSP: 500, GP: 100, TRF: 100, ADJ: 100, CRD: 301, BTF: 100 }
     };
   }
@@ -598,6 +600,12 @@
       },
       gridCols: { stock: Array.isArray(p.gridCols?.stock) ? p.gridCols.stock : [], finance: Array.isArray(p.gridCols?.finance) ? p.gridCols.finance : [] },
       gridHidden: { stock: Array.isArray(p.gridHidden?.stock) ? p.gridHidden.stock : [], finance: Array.isArray(p.gridHidden?.finance) ? p.gridHidden.finance : [] },
+      hr: {
+        schedules: Array.isArray(p.hr?.schedules) ? p.hr.schedules : [],
+        leaves: Array.isArray(p.hr?.leaves) ? p.hr.leaves : [],
+        advances: Array.isArray(p.hr?.advances) ? p.hr.advances : [],
+        payrolls: Array.isArray(p.hr?.payrolls) ? p.hr.payrolls : []
+      },
       docCounters: { ...def.docCounters, ...(p.docCounters || {}) }
     };
 
@@ -606,7 +614,7 @@
      'salesLedger', 'purchasesLedger', 'creditLedger', 'cashLedger', 'bankTransfers', 'quotations', 'expensesLedger', 'pendingApprovals',
      'pendingFinanceDeliveries', 'branchTransfers', 'gatePasses', 'shifts', 'dispatchOrders', 'fleet',
      'marketAds', 'channels', 'auditLogs', 'ftRefs', 'padVoids', 'damagedStock', 'handovers',
-     'commissions', 'geoLogs', 'gridViews'].forEach((k) => {
+     'commissions', 'geoLogs', 'gridViews', 'runtimeErrors'].forEach((k) => {
       if (!Array.isArray(merged[k])) merged[k] = def[k];
     });
     if (!merged.binSlots || typeof merged.binSlots !== 'object') merged.binSlots = {};
@@ -617,11 +625,13 @@
 
   let state = loadState();
   let saveTimer = null;
+  let saveDirty = false;
 
-  function saveState() {
+  function flushSaveState() {
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+    saveDirty = false;
     const ok = writeJson(CONFIG.STORE_KEY, state);
     if (!ok) {
-      // Auto-prune oldest attachment blobs if localStorage is near quota
       const keys = Object.keys(state.attachments || {});
       if (keys.length > 8) {
         keys.slice(0, Math.ceil(keys.length / 2)).forEach((k) => delete state.attachments[k]);
@@ -629,6 +639,115 @@
       }
     }
   }
+
+  function saveState(immediate = false) {
+    saveDirty = true;
+    if (immediate) { flushSaveState(); return; }
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(flushSaveState, 200);
+  }
+
+  global.addEventListener('pagehide', () => { if (saveDirty) flushSaveState(); });
+  global.addEventListener('beforeunload', () => { if (saveDirty) flushSaveState(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && saveDirty) flushSaveState(); });
+
+  // Safe Cloud Bootstrap Adapter (snake_case Supabase rows -> local camelCase schema)
+  function mapCloudBootstrapToState(boot) {
+    if (!boot || !boot.success) return false;
+    const brNameById = {};
+    if (Array.isArray(boot.branches) && boot.branches.length) {
+      state.branches = boot.branches.map((b) => {
+        const name = b.name || b.branch_name || b.code || 'Branch';
+        if (b.id) brNameById[String(b.id)] = name;
+        return {
+          id: b.id || uuid(),
+          name,
+          code: b.code || b.branch_code || 'BR',
+          type: b.type || b.branch_type || 'branch',
+          seq: Number(b.seq ?? b.doc_seq ?? 1),
+          criticalLimit: Number(b.criticalLimit ?? b.critical_limit ?? 5),
+          lowLimit: Number(b.lowLimit ?? b.low_limit ?? 20),
+          lat: b.lat ?? b.latitude ?? null,
+          lng: b.lng ?? b.longitude ?? null
+        };
+      });
+    }
+    if (Array.isArray(boot.banks) && boot.banks.length) {
+      state.banks = boot.banks.map((b) => ({
+        id: b.id || uuid(),
+        name: b.name || b.account_name || '-',
+        acc: b.acc || b.account_no || b.account_number || '-',
+        opening: Number(b.opening ?? b.opening_balance ?? 0),
+        isCash: Boolean(b.isCash ?? b.is_cash ?? /^CASH/i.test(b.acc || b.account_no || ''))
+      }));
+    }
+    if (Array.isArray(boot.inventory) && boot.inventory.length) {
+      state.inventory = boot.inventory.map((it) => {
+        const bs = (it.branchStock && typeof it.branchStock === 'object') ? { ...it.branchStock } : {};
+        if (Array.isArray(it.stock_balances)) {
+          it.stock_balances.forEach((sb) => {
+            const bn = sb.branch_name || brNameById[String(sb.branch_id)] || '';
+            if (bn) bs[bn] = round4(Number(sb.quantity ?? sb.balance ?? 0));
+          });
+        }
+        return {
+          id: it.id || uuid(),
+          sku: it.sku || '',
+          name: it.name || it.item_name || '-',
+          category: it.category || it.category_name || L('መደበኛ', 'General'),
+          unitIdx: Number(it.unitIdx ?? it.unit_idx ?? 0),
+          subUnitIdx: Number(it.subUnitIdx ?? it.sub_unit_idx ?? 0),
+          packSize: Math.max(1, Number(it.packSize ?? it.pack_size ?? 1)),
+          styleIdx: Number(it.styleIdx ?? it.style_idx ?? 0),
+          zoneCode: it.zoneCode || it.zone_code || 'A-01',
+          landedCost: Number(it.landedCost ?? it.landed_cost ?? it.cost_price ?? 0),
+          floorPrice: Number(it.floorPrice ?? it.floor_price ?? 0),
+          sellPrice: Number(it.sellPrice ?? it.sell_price ?? 0),
+          expiry: it.expiry || it.expiry_date || '',
+          unitWeightKg: Number(it.unitWeightKg ?? it.unit_weight_kg ?? 0),
+          piecesPerBundle: Number(it.piecesPerBundle ?? it.pieces_per_bundle ?? 1),
+          branchStock: bs
+        };
+      });
+    }
+    if (Array.isArray(boot.suppliers) && boot.suppliers.length) {
+      state.suppliers = boot.suppliers.map((s) => ({
+        id: s.id || uuid(), name: s.name || '-', phone: s.phone || '', category: s.category || '-'
+      }));
+    }
+    if (Array.isArray(boot.customers) && boot.customers.length) {
+      state.customers = boot.customers.map((c) => ({
+        id: c.id || uuid(), name: c.name || '-', phone: c.phone || '',
+        creditLimit: Number(c.creditLimit ?? c.credit_limit ?? 0),
+        creditDays: Number(c.creditDays ?? c.credit_days ?? 14)
+      }));
+    }
+    return true;
+  }
+
+  function recordRuntimeError(source, msg) {
+    try {
+      if (!Array.isArray(state.runtimeErrors)) state.runtimeErrors = [];
+      state.runtimeErrors.unshift({
+        id: uuid(),
+        source: String(source || 'runtime'),
+        message: String(msg || 'Unknown error').slice(0, 220),
+        tab: state.activeMainTab || '-',
+        date: todayEatIso(),
+        time: nowEatTime()
+      });
+      if (state.runtimeErrors.length > 50) state.runtimeErrors.length = 50;
+      saveState();
+    } catch {}
+  }
+
+  global.addEventListener('error', (ev) => {
+    if (ev?.message) recordRuntimeError('window.error', `${ev.message} (${ev.filename || ''}:${ev.lineno || 0})`);
+  });
+  global.addEventListener('unhandledrejection', (ev) => {
+    const r = ev?.reason;
+    recordRuntimeError('promise', r?.message || String(r || 'Unhandled rejection'));
+  });
 
   function t(key) {
     const dict = I18N[state.lang === 'en' ? 'en' : 'am'];
@@ -1384,7 +1503,7 @@
     CONFIG, PRESETS, AM_VOICE_WORDS, I18N, SVG_PATHS,
     get state() { return state; },
     set state(v) { state = v; },
-    createDefaultState, loadState, saveState,
+    createDefaultState, loadState, saveState, flushSaveState, mapCloudBootstrapToState, recordRuntimeError,
     ico, t, L, esc, escJs, sameId, uuid,
     round2, round4, fmtNum, fmtMoney, fmtDateDisplay,
     todayEatIso, nowEatTime, getWeekStartEat, toEthiopianDateStr,

@@ -81,7 +81,7 @@
     const st = getStyle();
     if (st.theme === 'light') return true;
     if (st.theme === 'dark') return false;
-    return K.state.theme === 'light';
+    return document.documentElement.getAttribute('data-theme') === 'light';
   }
 
   function getEffectiveColStyle(colKey, defAlign = 'left') {
@@ -590,6 +590,20 @@
               numMap: { in: 0, out: amt }
             });
           });
+          (K.state.bankTransfers || []).forEach((bt) => {
+            if (bt.status === 'void') return;
+            if (refDate && bt.date && bt.date > refDate) return;
+            const amt = Number(bt.amount || 0);
+            if (amt <= 0) return;
+            const desc = `${K.L('የባንክ ዝውውር', 'Transfer')}: ${bt.fromBank} ➔ ${bt.toBank}${bt.note ? ' · ' + bt.note : ''}`;
+            if (q && !`${bt.docNo} ${desc}`.toLowerCase().includes(q)) return;
+            tIn += amt; tOut += amt;
+            rawRows.push({
+              rowId: 'cf_bt_' + bt.id, rowCls: 'kg-adj',
+              map: { doc: bt.docNo || 'BTF', desc, in: `+${K.fmtNum(amt)}`, out: `-${K.fmtNum(amt)}`, date: K.fmtDateDisplay(bt.date) },
+              numMap: { in: amt, out: amt }
+            });
+          });
         }
         totalsMap = { doc: K.L('የተጣራ', 'NET'), desc: K.fmtMoney(tIn - tOut), in: `+${K.fmtNum(tIn)}`, out: `-${K.fmtNum(tOut)}`, date: '' };
       }
@@ -990,6 +1004,7 @@
       gridMenuOpen = false;
       selectedColKey = null;
       K.vib(16);
+      K.ui?.ensureBackGuard?.();
       renderOverlay();
     },
     close() {
@@ -1010,10 +1025,17 @@
     setDate(d) { refDate = d || K.todayEatIso(); renderOverlay(); },
     setQuery(v) {
       gridSearch = String(v || '');
-      const pos = document.getElementById('kgSearchInp')?.selectionStart;
-      renderOverlay();
-      const inp = document.getElementById('kgSearchInp');
-      if (inp) { inp.focus(); try { inp.setSelectionRange(pos ?? inp.value.length, pos ?? inp.value.length); } catch {} }
+      if (this._qTimer) clearTimeout(this._qTimer);
+      this._qTimer = setTimeout(() => {
+        const pos = document.getElementById('kgSearchInp')?.selectionStart;
+        const wrap = document.querySelector('.kg-wrap');
+        const prevScroll = wrap ? wrap.scrollLeft : 0;
+        renderOverlay();
+        const wrap2 = document.querySelector('.kg-wrap');
+        if (wrap2) wrap2.scrollLeft = prevScroll;
+        const inp = document.getElementById('kgSearchInp');
+        if (inp) { inp.focus(); try { inp.setSelectionRange(pos ?? inp.value.length, pos ?? inp.value.length); } catch {} }
+      }, 110);
     },
     toggleSearch() { gridSearchOpen = !gridSearchOpen; if (!gridSearchOpen) gridSearch = ''; renderOverlay(); if (gridSearchOpen) setTimeout(() => document.getElementById('kgSearchInp')?.focus(), 40); },
     toggleMenu() { gridMenuOpen = !gridMenuOpen; renderOverlay(); },
@@ -1139,7 +1161,7 @@
       const lbl = (document.getElementById('kgNewLbl')?.value || '').trim();
       const type = document.getElementById('kgNewType')?.value || 'text';
       if (!lbl) return;
-      const col = { k: 'c_' + Date.now().toString(36), lbl, type, w: 96 };
+      const col = { k: 'c_' + K.uuid().slice(0, 8), lbl, type, w: 96 };
       if (type === 'sys') col.sysKey = document.getElementById('kgSysKey')?.value || 'unit';
       if (type === 'formula') {
         col.opA = document.getElementById('kgOpA')?.value;
@@ -1225,7 +1247,7 @@
       const name = (document.getElementById('kgViewName')?.value || '').trim();
       if (!name) return;
       K.state.gridViews.push({
-        id: 'gv_' + Date.now(), domain: gridDomain, name,
+        id: 'gv_' + K.uuid(), domain: gridDomain, name,
         style: JSON.parse(JSON.stringify(getStyle())),
         hidden: (K.state.gridHidden[gridDomain] || []).slice()
       });
@@ -1258,6 +1280,7 @@
       // Fallback: clean print window with escaped </script>
       const w = window.open('', '_blank');
       if (w) {
+        try { w.opener = null; } catch {}
         const html = buildExactExportHtml(ds).replace(/<\/script>/gi, '<\\/script>');
         w.document.open();
         w.document.write(html + '<script>window.onload=function(){setTimeout(function(){window.print();},250);};<\/script>');

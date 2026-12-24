@@ -334,7 +334,7 @@
       if (!ex) {
         const bs = {}; if (qty > 0 && br) bs[br] = qty;
         K.state.inventory.push({
-          id: 'it_' + Date.now() + '_' + idx, sku: 'KS-' + Math.floor(100 + Math.random() * 900),
+          id: 'it_' + K.uuid(), sku: 'KS-' + Math.floor(100 + Math.random() * 900),
           name, category: curCat, unitIdx: 0, subUnitIdx: 0, packSize: 1, styleIdx: 1,
           zoneCode: 'A-01', landedCost: 0, floorPrice: 0, sellPrice: 0, expiry: '',
           unitWeightKg: 0, piecesPerBundle: 1, branchStock: bs
@@ -427,7 +427,7 @@
         if (oldName !== name) cascadeBranchRename(oldName, name);
       }
     } else {
-      K.state.branches.push({ id: 'br_' + Date.now(), type: 'branch', seq: 1, ...data });
+      K.state.branches.push({ id: 'br_' + K.uuid(), type: 'branch', seq: 1, ...data });
     }
     K.logAudit('BRANCH_SAVE', code, name);
     K.saveState(); K.ui?.closeModal(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
@@ -501,7 +501,7 @@
       const r = K.state.racks.find((x) => K.sameId(x.id, editId));
       if (r) Object.assign(r, data);
     } else {
-      K.state.racks.push({ id: 'rk_' + Date.now(), ...data });
+      K.state.racks.push({ id: 'rk_' + K.uuid(), ...data });
     }
     K.saveState(); K.ui?.closeModal(); K.ui?.renderView(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
@@ -564,7 +564,7 @@
         if (oldName !== name) cascadeBankRename(oldName, name);
       }
     } else {
-      K.state.banks.push({ id: 'bk_' + Date.now(), ...data });
+      K.state.banks.push({ id: 'bk_' + K.uuid(), ...data });
     }
     K.logAudit('BANK_SAVE', name, data.acc);
     K.saveState(); K.ui?.closeModal(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
@@ -602,7 +602,7 @@
     if (!name) return;
     const data = { name, phone: (document.getElementById('spP')?.value || '').trim(), category: (document.getElementById('spC')?.value || '-').trim() };
     if (editId) { const s = K.state.suppliers.find((x) => K.sameId(x.id, editId)); if (s) Object.assign(s, data); }
-    else K.state.suppliers.push({ id: 'sp_' + Date.now(), ...data });
+    else K.state.suppliers.push({ id: 'sp_' + K.uuid(), ...data });
     K.saveState(); K.ui?.closeModal(); K.ui?.renderView(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
 
@@ -648,7 +648,7 @@
     const customFields = typeof K.readCustomFields === 'function' ? K.readCustomFields('customer', 'cu_cf_') : {};
     const data = { name, phone: (document.getElementById('cuP')?.value || '').trim(), creditLimit: Math.max(0, Number(document.getElementById('cuL')?.value || 0)), creditDays: Math.max(1, Number(document.getElementById('cuD')?.value || 14)), customFields };
     if (editId) { const c = K.state.customers.find((x) => K.sameId(x.id, editId)); if (c) Object.assign(c, data); }
-    else K.state.customers.push({ id: 'cu_' + Date.now(), ...data });
+    else K.state.customers.push({ id: 'cu_' + K.uuid(), ...data });
     K.saveState(); K.ui?.closeModal(); K.ui?.renderView(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
 
@@ -690,7 +690,9 @@
     if (!title || amount <= 0) return;
     const bank = document.getElementById('exB')?.value || K.state.banks[0]?.name || '';
     const branch = document.getElementById('exBr')?.value || '';
-    K.state.expensesLedger.push({ id: 'ex_' + Date.now(), title, amount, bank, branch, date: K.todayEatIso(), createdTs: Date.now() });
+    const today = K.todayEatIso();
+    if (branch && K.isDateLocked(branch, today)) { K.ui?.toast(K.t('errPeriodLocked'), 'err'); return; }
+    K.state.expensesLedger.push({ id: 'ex_' + K.uuid(), title, amount, bank, branch, date: today, createdTs: Date.now() });
     K.logAudit('EXPENSE_ADD', title, `${K.fmtMoney(amount)} (${bank})`);
     K.saveState(); K.ui?.closeModal(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
@@ -827,7 +829,7 @@
     const u = K.state.users.find((x) => K.sameId(x.id, uid));
     if (!u) return;
     K.state.hr.schedules.unshift({
-      id: 'sch_' + Date.now(), userId: u.id, userName: u.name,
+      id: 'sch_' + K.uuid(), userId: u.id, userName: u.name,
       branch: document.getElementById('scBr')?.value || K.state.branches[0]?.name || '',
       slot: document.getElementById('scSlot')?.value || '',
       days: (document.getElementById('scDays')?.value || '').trim(),
@@ -864,7 +866,7 @@
     const toDate = document.getElementById('lvTo')?.value || fromDate;
     const days = Math.max(1, Math.round((new Date(toDate) - new Date(fromDate)) / 86400000) + 1);
     K.state.hr.leaves.unshift({
-      id: 'lv_' + Date.now(), userId: me.id, userName: me.name,
+      id: 'lv_' + K.uuid(), userId: me.id, userName: me.name,
       kind: document.getElementById('lvKind')?.value || '',
       fromDate, toDate, days,
       reason: (document.getElementById('lvRea')?.value || '').trim(),
@@ -907,9 +909,11 @@
     const bank = document.getElementById('advBank')?.value || K.state.banks[0]?.name || '';
     if (!u || amount <= 0) return;
     const today = K.todayEatIso();
-    K.state.hr.advances.unshift({ id: 'adv_' + Date.now(), userId: u.id, userName: u.name, amount, bank, settled: false, date: today });
+    const br = u.branch === 'all' ? (K.state.branches[0]?.name || '') : u.branch;
+    if (br && K.isDateLocked(br, today)) { K.ui?.toast(K.t('errPeriodLocked'), 'err'); return; }
+    K.state.hr.advances.unshift({ id: 'adv_' + K.uuid(), userId: u.id, userName: u.name, amount, bank, settled: false, date: today });
     K.state.expensesLedger.push({
-      id: 'ex_' + Date.now(), title: `${K.L('ቅድመ-ክፍያ', 'Advance')}: ${u.name}`,
+      id: 'ex_' + K.uuid(), title: `${K.L('ቅድመ-ክፍያ', 'Advance')}: ${u.name}`,
       amount, bank, branch: u.branch === 'all' ? (K.state.branches[0]?.name || '') : u.branch, date: today, createdTs: Date.now()
     });
     K.logAudit('HR_ADVANCE', u.name, K.fmtMoney(amount));
@@ -926,13 +930,15 @@
     if (K.state.hr.payrolls.some((p) => K.sameId(p.userId, u.id) && p.month === month)) return;
     const bank = K.state.banks[0]?.name || '';
     const today = K.todayEatIso();
+    const br = u.branch === 'all' ? (K.state.branches[0]?.name || '') : u.branch;
+    if (br && K.isDateLocked(br, today)) { K.ui?.toast(K.t('errPeriodLocked'), 'err'); return; }
 
     K.ui?.verifyPin(true, () => {
       K.state.hr.advances.forEach((a) => { if (K.sameId(a.userId, u.id) && !a.settled) a.settled = true; });
       (K.state.commissions || []).forEach((c) => { if (!c.paid && c.agent.toLowerCase() === u.name.toLowerCase()) c.paid = true; });
-      K.state.hr.payrolls.unshift({ id: 'pay_' + Date.now(), userId: u.id, userName: u.name, month, amount: amt, bank, date: today });
+      K.state.hr.payrolls.unshift({ id: 'pay_' + K.uuid(), userId: u.id, userName: u.name, month, amount: amt, bank, date: today });
       K.state.expensesLedger.push({
-        id: 'ex_' + Date.now(), title: `${K.L('ደመወዝ', 'Salary')} (${month}): ${u.name}`,
+        id: 'ex_' + K.uuid(), title: `${K.L('ደመወዝ', 'Salary')} (${month}): ${u.name}`,
         amount: amt, bank, branch: u.branch === 'all' ? (K.state.branches[0]?.name || '') : u.branch, date: today, createdTs: Date.now()
       });
       K.logAudit('HR_PAYROLL', u.name, `${month} · ${K.fmtMoney(amt)}`);
@@ -982,7 +988,7 @@
       const u = K.state.users.find((x) => K.sameId(x.id, editId));
       if (u) Object.assign(u, { name, roleKey, branch, pin, salary, perms: presets[roleKey] || presets.warehouse });
     } else {
-      K.state.users.push({ id: 'u_' + Date.now(), name, roleKey, branch, pin, salary, perms: presets[roleKey] || presets.warehouse });
+      K.state.users.push({ id: 'u_' + K.uuid(), name, roleKey, branch, pin, salary, perms: presets[roleKey] || presets.warehouse });
     }
     K.logAudit('USER_SAVE', name, roleKey);
     K.saveState(); K.ui?.closeModal(); K.ui?.renderView(); K.ui?.toast(K.t('savedOk'), 'ok');
@@ -1060,7 +1066,7 @@
     if (!label) return;
     const data = { label, platformIdx: Number(document.getElementById('chP')?.value || 0), tier: document.getElementById('chT')?.value || 'QTY_ONLY', target: (document.getElementById('chA')?.value || '').trim(), active: true };
     if (editId) { const c = K.state.channels.find((x) => K.sameId(x.id, editId)); if (c) Object.assign(c, data); }
-    else K.state.channels.push({ id: 'ch_' + Date.now(), ...data });
+    else K.state.channels.push({ id: 'ch_' + K.uuid(), ...data });
     K.saveState(); K.ui?.closeModal(); K.ui?.renderView(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
 
@@ -1107,7 +1113,7 @@
         it.branchStock[a.branch] = Number(a.counted);
         if (diff !== 0) {
           K.state.warehouseLedger.push({
-            id: 'wl_' + Date.now(), docNo: K.nextDocSeq('ADJ'), type: 'ADJ', status: 'valid', branch: a.branch,
+            id: 'wl_' + K.uuid(), docNo: K.nextDocSeq('ADJ'), type: 'ADJ', status: 'valid', branch: a.branch,
             itemId: it.id, itemName: it.name, unit: K.getUnitLabel(it), loc: it.zoneCode || 'A-01',
             openBal: cur, inQty: diff > 0 ? diff : 0, outQty: diff < 0 ? Math.abs(diff) : 0, endBal: Number(a.counted),
             party: a.requestedBy, ref: K.t('sAudit'), date: K.todayEatIso()
@@ -1218,7 +1224,7 @@
     });
     const grand = K.round2(lines.reduce((s, l) => s + l.total, 0));
     K.state.quotations.unshift({
-      id: 'qtn_' + Date.now(), qtnNo, customer: K.L('የገበያ ደንበኛ', 'Market Buyer'),
+      id: 'qtn_' + K.uuid(), qtnNo, customer: K.L('የገበያ ደንበኛ', 'Market Buyer'),
       note: K.L('ከኮራ ገበያ ቅርጫት የተፈጠረ', 'Created from Kora Market Cart'),
       lines, subtotal: grand, vatAmt: 0, grandTotal: grand,
       converted: false, date: K.todayEatIso(), by: K.curUser().name
@@ -1257,7 +1263,7 @@
     const title = (document.getElementById('adT')?.value || '').trim();
     if (!title) return;
     K.state.marketAds.unshift({
-      id: 'ad_' + Date.now(), title, category: K.L('ገበያ', 'Market'),
+      id: 'ad_' + K.uuid(), title, category: K.L('ገበያ', 'Market'),
       price: Math.max(0, Number(document.getElementById('adP')?.value || 0)),
       bulkMin: Math.max(0, Number(document.getElementById('adBM')?.value || 0)),
       bulkPrice: Math.max(0, Number(document.getElementById('adBP')?.value || 0)),
@@ -1358,7 +1364,16 @@
         </div>`;
     } else {
       const logs = (K.state.auditLogs || []).filter((l) => !q || `${l.action} ${l.ref} ${l.details} ${l.actor}`.toLowerCase().includes(q)).slice(0, 80);
+      const errs = K.state.runtimeErrors || [];
       body = `
+        ${K.isOwner() && errs.length ? `
+          <div class="card" style="border-color:var(--rose);">
+            <div class="card-row">
+              <b style="color:var(--rose);">${K.esc(K.L('የሲስተም ስህተት ምዝገባ', 'Runtime Error Telemetry'))} (${errs.length})</b>
+              <button type="button" class="btn muted sm" onclick="Kora.state.runtimeErrors=[];Kora.saveState(true);Kora.ui.renderView();">${K.esc(K.t('clear'))}</button>
+            </div>
+            ${errs.slice(0, 5).map((e) => `<div class="muted-sm mono" style="word-break:break-word;">[${K.esc(e.time)}] ${K.esc(e.source)}: ${K.esc(e.message)}</div>`).join('')}
+          </div>` : ''}
         <div class="cards-grid">
           ${logs.map((l) => `<div class="card"><div class="card-row"><b class="mono" style="color:var(--teal);">${K.esc(l.action)}</b><span class="muted-sm">${K.esc(K.fmtDateDisplay(l.date))} ${K.esc(l.time || '')}</span></div><div><b>${K.esc(l.ref)}</b> — ${K.esc(l.details)}</div><div class="muted-sm">${K.esc(l.actor)}</div></div>`).join('') || `<div class="card" style="text-align:center;color:var(--muted);">${K.esc(K.t('noData'))}</div>`}
         </div>`;
@@ -1390,7 +1405,7 @@
     const dup = (K.state.ftRefs || []).some((x) => x.refNo.toUpperCase() === refNo) || (K.state.creditLedger || []).some((x) => String(x.ftRef || '').toUpperCase() === refNo);
     if (dup) { K.ui?.toast(K.t('errDupFt'), 'err'); return; }
     K.state.ftRefs.unshift({
-      id: 'ft_' + Date.now(), refNo, bank: document.getElementById('ftBk')?.value || '',
+      id: 'ft_' + K.uuid(), refNo, bank: document.getElementById('ftBk')?.value || '',
       amount, party: (document.getElementById('ftParty')?.value || '-').trim(),
       photoRef: K.storeAttachment(ftPhotoDraft), date: K.todayEatIso(), by: K.curUser().name
     });
@@ -1431,11 +1446,11 @@
     const endBal = K.round4(Math.max(0, openBal - qty));
     it.branchStock[br] = endBal;
     K.state.warehouseLedger.push({
-      id: 'wl_' + Date.now(), docNo: K.nextDocSeq('ADJ'), type: 'ADJ', status: 'valid', branch: br,
+      id: 'wl_' + K.uuid(), docNo: K.nextDocSeq('ADJ'), type: 'ADJ', status: 'valid', branch: br,
       itemId: it.id, itemName: it.name, unit: K.getUnitLabel(it), loc: it.zoneCode || 'A-01',
       openBal, inQty: 0, outQty: qty, endBal, party: K.curUser().name, ref: reason, date: today
     });
-    K.state.damagedStock.unshift({ id: 'dm_' + Date.now(), itemId: it.id, itemName: it.name, branch: br, qty, reason, date: today });
+    K.state.damagedStock.unshift({ id: 'dm_' + K.uuid(), itemId: it.id, itemName: it.name, branch: br, qty, reason, date: today });
     K.logAudit('DAMAGED_STOCK', it.name, `${br} -${qty} (${reason})`);
     K.saveState(); K.ui?.closeModal(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
@@ -1472,7 +1487,7 @@
     K.state.warehouseLedger.forEach((r) => {
       if (r.status === 'valid' && r.date === today && r.branch === br) { inQ += Number(r.inQty || 0); outQ += Number(r.outQty || 0); }
     });
-    K.state.handovers.unshift({ id: 'ho_' + Date.now(), from: u1.name, to: u2.name, branch: br, inQty: K.round4(inQ), outQty: K.round4(outQ), date: today });
+    K.state.handovers.unshift({ id: 'ho_' + K.uuid(), from: u1.name, to: u2.name, branch: br, inQty: K.round4(inQ), outQty: K.round4(outQ), date: today });
     K.logAudit('SHIFT_HANDOVER', br, `${u1.name} ➔ ${u2.name}`);
     K.saveState(); K.ui?.closeModal(); K.ui?.renderView(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
@@ -1616,7 +1631,7 @@
       const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(br.lat)) * Math.cos(toRad(pos.coords.latitude)) * Math.sin(dLng / 2) ** 2;
       const distM = Math.round(6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
       const inside = distM <= Number(K.state.geoRadiusM || 250);
-      K.state.geoLogs.unshift({ id: 'geo_' + Date.now(), type, user: K.curUser().name, branch: br.name, distM, inside, date: K.todayEatIso(), time: K.nowEatTime() });
+      K.state.geoLogs.unshift({ id: 'geo_' + K.uuid(), type, user: K.curUser().name, branch: br.name, distM, inside, date: K.todayEatIso(), time: K.nowEatTime() });
       K.logAudit(`GPS_${type}`, br.name, `${distM}m`);
       K.saveState(); K.ui?.renderView();
       K.ui?.toast(`${distM}m — ${inside ? 'OK ✓' : K.L('ከክልል ውጭ', 'Outside zone')}`, inside ? 'ok' : 'warn');
@@ -1640,7 +1655,7 @@
     const agent = (document.getElementById('cmAg')?.value || '').trim();
     const amount = K.round2(Math.max(0, Number(document.getElementById('cmAmt')?.value || 0)));
     if (!agent || amount <= 0) return;
-    K.state.commissions.unshift({ id: 'cm_' + Date.now(), agent, amount, ref: (document.getElementById('cmRef')?.value || '-').trim(), paid: false, date: K.todayEatIso() });
+    K.state.commissions.unshift({ id: 'cm_' + K.uuid(), agent, amount, ref: (document.getElementById('cmRef')?.value || '-').trim(), paid: false, date: K.todayEatIso() });
     K.saveState(); K.ui?.closeModal(); K.ui?.renderView(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
 
@@ -1652,7 +1667,7 @@
     const br = K.state.branchScope !== 'all' ? K.state.branchScope : (K.state.branches[0]?.name || '');
     c.paid = true;
     K.state.expensesLedger.push({
-      id: 'ex_' + Date.now(), title: `${K.L('ኮሚሽን', 'Commission')}: ${c.agent} (${c.ref})`,
+      id: 'ex_' + K.uuid(), title: `${K.L('ኮሚሽን', 'Commission')}: ${c.agent} (${c.ref})`,
       amount: c.amount, bank, branch: br, date: K.todayEatIso(), createdTs: Date.now()
     });
     K.logAudit('COMMISSION_PAID', c.agent, K.fmtMoney(c.amount));
@@ -1866,9 +1881,22 @@
     openUserModal, saveUser,
     delUser(id) {
       if (!K.isOwner()) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
-      K.state.users = K.state.users.filter((x) => !K.sameId(x.id, id));
-      K.logAudit('USER_DEL', id, '');
-      K.saveState(); K.ui?.renderView();
+      const target = K.state.users.find((x) => K.sameId(x.id, id));
+      if (!target) return;
+      if (K.sameId(id, K.state.activeUserId)) {
+        K.ui?.toast(K.L('ራስዎን መሰረዝ አይችሉም', 'Cannot delete currently signed-in user'), 'err');
+        return;
+      }
+      const owners = K.state.users.filter((x) => x.roleKey === 'owner');
+      if (target.roleKey === 'owner' && owners.length <= 1) {
+        K.ui?.toast(K.L('የመጨረሻውን ባለቤት መሰረዝ አይቻልም', 'Cannot delete the last owner'), 'err');
+        return;
+      }
+      K.ui?.verifyPin(true, () => {
+        K.state.users = K.state.users.filter((x) => !K.sameId(x.id, id));
+        K.logAudit('USER_DEL', target.name, target.roleKey);
+        K.saveState(true); K.ui?.renderView(); K.ui?.toast(K.t('savedOk'), 'ok');
+      });
     },
     openChangePinModal, saveChangePin,
     openChannelModal, saveChannel,
@@ -1919,7 +1947,7 @@
       if (!label) return;
       if (!K.state.customForms) K.state.customForms = {};
       if (!Array.isArray(K.state.customForms[formCfgTab])) K.state.customForms[formCfgTab] = [];
-      K.state.customForms[formCfgTab].push({ id: 'cf_' + Date.now().toString(36), label, type });
+      K.state.customForms[formCfgTab].push({ id: 'cf_' + K.uuid().toString(36), label, type });
       K.saveState(); openFormCfgModal();
     },
     delCustomFormField(tab, idx) {

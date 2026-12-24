@@ -1,5 +1,5 @@
 // =============================================================================
-// ኮራ ስቶክ (Kora Stock v36) — Native Design System, Accessibility, History Stack,
+// ኮራ ስቶክ (Kora Stock v37) — Native Design System, Accessibility, History Stack,
 // Swipe-Exit & UX Resilience Layer (kora-design-system.js)
 // • 100% Native to [data-theme="dark"|"light"] & window.Kora (Zero Theme Clashes)
 // • Completes missing KoraGrid selection/action CSS (.kg-sel, .kg-pdf-bar, .kg-adj)
@@ -147,49 +147,6 @@
     `;
   }
 
-  function installHistoryBackStack() {
-    const K = getK();
-    if (!K || !K.ui || global._ksHistoryHooked) return;
-    global._ksHistoryHooked = true;
-
-    const pushLayer = (layer) => {
-      try { window.history.pushState({ koraLayer: layer }, ''); } catch {}
-    };
-
-    const wrap = (obj, key, layer) => {
-      if (!obj || typeof obj[key] !== 'function') return;
-      const orig = obj[key].bind(obj);
-      obj[key] = function () {
-        const res = orig.apply(this, arguments);
-        pushLayer(layer);
-        return res;
-      };
-    };
-
-    wrap(K.ui, 'openModal', 'modal');
-    wrap(K.ui, 'openPicker', 'picker');
-    wrap(K.ui, 'verifyPin', 'pin');
-    wrap(K.ui, 'openDrawer', 'drawer');
-    if (global.KoraGrid) wrap(global.KoraGrid, 'open', 'grid');
-
-    const origSwitch = K.ui.switchMainTab.bind(K.ui);
-    K.ui.switchMainTab = function (tab) {
-      const prev = K.state.activeMainTab;
-      const res = origSwitch(tab);
-      if (tab === 'tally' && prev !== 'tally') pushLayer('tally');
-      return res;
-    };
-
-    window.addEventListener('popstate', () => {
-      if (K.state.activeMainTab === 'tally' &&
-          !document.getElementById('mainModal')?.classList.contains('open') &&
-          !document.getElementById('pinModal')?.classList.contains('open') &&
-          !global.KoraGrid?.isOpen()) {
-        K.ui.exitTallyFocus();
-      }
-    });
-  }
-
   function installSwipeExit() {
     if (global._ksSwipeExitDone) return;
     global._ksSwipeExitDone = true;
@@ -328,7 +285,6 @@
 
   function boot() {
     injectDesignSystemCss();
-    installHistoryBackStack();
     installSwipeExit();
     installNetworkUX();
     syncOfflineBanner();

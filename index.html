@@ -9,6 +9,7 @@
   <meta name="theme-color" id="metaThemeColor" content="#060a12">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: blob: https://*.tile.openstreetmap.org https://server.arcgisonline.com https://*.basemaps.cartocdn.com; connect-src 'self' https://*.supabase.co https://router.project-osrm.org https://*.tile.openstreetmap.org https://server.arcgisonline.com https://*.basemaps.cartocdn.com; media-src 'self' blob:; object-src 'none'; base-uri 'self';">
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <style>
@@ -479,7 +480,7 @@
           <div id="drawerUserName" style="font-size:12.5px;font-weight:900;"></div>
           <div id="drawerUserRole" class="muted-sm" style="color:var(--teal);"></div>
         </div>
-        <span class="pill mono">v36</span>
+        <span class="pill mono">v37</span>
       </div>
       <button type="button" id="btnLogout" class="btn danger sm" onclick="Kora.ui.doLogout()"></button>
     </div>
@@ -654,7 +655,7 @@
       document.getElementById('modalTitle').textContent = title || '';
       document.getElementById('modalBody').innerHTML = bodyHtml || '';
       document.getElementById('modalFoot').innerHTML = footHtml || '';
-      document.getElementById('mainModal').classList.add('open');
+      document.getElementById('mainModal').classList.add('open'); ensureBackGuard();
     }
 
     function closeModal() {
@@ -671,7 +672,7 @@
       inp.value = '';
       inp.placeholder = K.t('searchPh');
       renderPickerList('');
-      document.getElementById('pickerModal').classList.add('open');
+      document.getElementById('pickerModal').classList.add('open'); ensureBackGuard();
       setTimeout(() => inp.focus(), 40);
     }
 
@@ -711,7 +712,7 @@
       err.classList.remove('show'); err.textContent = '';
       const inp = document.getElementById('pinModalInp');
       inp.value = '';
-      document.getElementById('pinModal').classList.add('open');
+      document.getElementById('pinModal').classList.add('open'); ensureBackGuard();
       setTimeout(() => inp.focus(), 40);
     }
 
@@ -723,6 +724,14 @@
     async function confirmPinModal() {
       const pin = (document.getElementById('pinModalInp')?.value || '').trim();
       const err = document.getElementById('pinModalErr');
+      const PIN_LOCK_KEY = 'korastock_pin_modal_lock_v37';
+      const lockInfo = K.readJson(PIN_LOCK_KEY, { count: 0, until: 0 });
+      if (lockInfo.until && Date.now() < lockInfo.until) {
+        const minsLeft = Math.max(1, Math.ceil((lockInfo.until - Date.now()) / 60000));
+        err.textContent = `${K.t('gateLocked')} (${minsLeft} ${K.L('ደቂቃ', 'min')})`;
+        err.classList.add('show');
+        return;
+      }
       if (!pin) { err.textContent = K.t('errPin'); err.classList.add('show'); return; }
 
       let ok = false;
@@ -738,10 +747,14 @@
 
       if (!ok) {
         K.vib([50, 30, 50]);
-        err.textContent = K.t('errPin');
+        const nextCnt = Number(lockInfo.count || 0) + 1;
+        const until = nextCnt >= 5 ? (Date.now() + 5 * 60 * 1000) : 0;
+        K.writeJson(PIN_LOCK_KEY, { count: until ? 0 : nextCnt, until });
+        err.textContent = until ? K.t('gateLocked') : K.t('errPin');
         err.classList.add('show');
         return;
       }
+      K.removeKey(PIN_LOCK_KEY);
       const cb = pinCb;
       closePinModal();
       if (cb) cb();
@@ -849,15 +862,11 @@
               enTag: res.organization.en_tagline || K.state.org.enTag
             };
           }
-          // Hydrate cloud bootstrap snapshot if available
+          // Hydrate cloud bootstrap snapshot safely via schema adapter
           try {
             const boot = await K.api.getBootstrap(cu.branch_id || null);
-            if (boot?.success) {
-              if (Array.isArray(boot.branches) && boot.branches.length) K.state.branches = boot.branches;
-              if (Array.isArray(boot.inventory) && boot.inventory.length) K.state.inventory = boot.inventory;
-              if (Array.isArray(boot.banks) && boot.banks.length) K.state.banks = boot.banks;
-              if (Array.isArray(boot.suppliers) && boot.suppliers.length) K.state.suppliers = boot.suppliers;
-              if (Array.isArray(boot.customers) && boot.customers.length) K.state.customers = boot.customers;
+            if (boot?.success && typeof K.mapCloudBootstrapToState === 'function') {
+              K.mapCloudBootstrapToState(boot);
             }
           } catch {}
           K.state.loggedIn = true;
@@ -925,7 +934,7 @@
       await K.api.logout();
       K.state.loggedIn = false;
       K.state.activeMainTab = 'dashboard';
-      K.saveState();
+      K.saveState(true);
       document.getElementById('appShell').style.display = 'none';
       document.getElementById('loginGate').style.display = 'flex';
       renderGate();
@@ -1155,12 +1164,13 @@
     // -------------------------------------------------------------------------
     // Navigation, Back Button Priority & PWA Registration
     // -------------------------------------------------------------------------
-    function openDrawer() { K.vib(14); document.getElementById('drawerBg').classList.add('open'); document.getElementById('drawer').classList.add('open'); }
+    function openDrawer() { K.vib(14); document.getElementById('drawerBg').classList.add('open'); document.getElementById('drawer').classList.add('open'); ensureBackGuard(); }
     function closeDrawer() { document.getElementById('drawerBg').classList.remove('open'); document.getElementById('drawer').classList.remove('open'); }
 
     function switchMainTab(tab) {
       if (!K.canAccessMainTab(tab)) return;
       K.vib(12);
+      if (tab === 'tally') ensureBackGuard();
       if (tab === 'tally' && K.state.activeMainTab && K.state.activeMainTab !== 'tally') {
         lastNonTallyTab = K.state.activeMainTab;
       }
@@ -1190,13 +1200,31 @@
       renderBottomNav(); renderSubTabs(); renderDrawer(); renderView();
     }
 
-    // Hardware Back Button Priority: PIN Modal -> Picker -> Main Modal -> Drawer -> Grid
+    // Unified Hardware Back Button Stack (Single source of truth — zero orphan entries)
+    let backGuardPushed = false;
+    function ensureBackGuard() {
+      if (backGuardPushed) return;
+      try { window.history.pushState({ koraOverlayGuard: 1 }, ''); backGuardPushed = true; } catch {}
+    }
+    function hasAnyOverlay() {
+      return Boolean(
+        document.getElementById('pinModal')?.classList.contains('open') ||
+        document.getElementById('pickerModal')?.classList.contains('open') ||
+        document.getElementById('mainModal')?.classList.contains('open') ||
+        document.getElementById('drawer')?.classList.contains('open') ||
+        KoraGrid?.isOpen() ||
+        K.state.activeMainTab === 'tally'
+      );
+    }
+
     window.addEventListener('popstate', () => {
-      if (document.getElementById('pinModal')?.classList.contains('open')) { closePinModal(); return; }
-      if (document.getElementById('pickerModal')?.classList.contains('open')) { closePicker(); return; }
-      if (document.getElementById('mainModal')?.classList.contains('open')) { closeModal(); return; }
-      if (document.getElementById('drawer')?.classList.contains('open')) { closeDrawer(); return; }
-      if (KoraGrid?.isOpen()) { KoraGrid.close(); return; }
+      backGuardPushed = false;
+      if (document.getElementById('pinModal')?.classList.contains('open')) { closePinModal(); if (hasAnyOverlay()) ensureBackGuard(); return; }
+      if (document.getElementById('pickerModal')?.classList.contains('open')) { closePicker(); if (hasAnyOverlay()) ensureBackGuard(); return; }
+      if (document.getElementById('mainModal')?.classList.contains('open')) { closeModal(); if (hasAnyOverlay()) ensureBackGuard(); return; }
+      if (document.getElementById('drawer')?.classList.contains('open')) { closeDrawer(); if (hasAnyOverlay()) ensureBackGuard(); return; }
+      if (KoraGrid?.isOpen()) { KoraGrid.close(); if (hasAnyOverlay()) ensureBackGuard(); return; }
+      if (K.state.activeMainTab === 'tally') { exitTallyFocus(); return; }
     });
 
     window.addEventListener('beforeinstallprompt', (e) => {
@@ -1210,7 +1238,7 @@
     K.ui = {
       toast, withBusy, openModal, closeModal, openPicker, closePicker, renderPickerList, selectPicker,
       verifyPin, closePinModal, confirmPinModal, initSigPad, clearSig, readSig,
-      renderAll, renderView, openDrawer, closeDrawer, switchMainTab, switchSubTab, openSetup, exitTallyFocus,
+      renderAll, renderView, openDrawer, closeDrawer, switchMainTab, switchSubTab, openSetup, exitTallyFocus, ensureBackGuard,
       setLoginMode, toggleEye, doLogin, doLogout,
       setTheme(mode) {
         const valid = ['dark', 'light', 'auto'].includes(mode) ? mode : 'dark';
@@ -1301,7 +1329,7 @@
           if (!nw) return;
           nw.addEventListener('statechange', () => {
             if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-              document.getElementById('swUpdateTxt').textContent = K.L('አዲስ እትም (v36) ዝግጁ ነው', 'New version (v36) ready');
+              document.getElementById('swUpdateTxt').textContent = K.L('አዲስ እትም (v37) ዝግጁ ነው', 'New version (v37) ready');
               document.getElementById('swUpdateBar').classList.add('show');
             }
           });
