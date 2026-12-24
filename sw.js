@@ -1,38 +1,36 @@
 // =============================================================================
-// ኮራ ስቶክ — DevOps Network-First Cache Controller (sw.js — v35)
+// ኮራ ስቶክ (Kora Stock) — Atomic Network-First Service Worker (sw.js — v36)
+// Exact asset manifest matching repository files (Zero 404 / Zero Stale Rollback)
 // =============================================================================
-const SHELL_CACHE = 'korastock-shell-v35';
-const CDN_CACHE = 'korastock-cdn-v35';
+const SHELL_CACHE = 'korastock-shell-v36';
+const CDN_CACHE = 'korastock-cdn-v36';
 
 const SHELL_ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './icon.svg',
-  './kora-api.js',
-  './kora-analytics.js',
-  './kora-pro.js',
-  './kora-tally-pro.js',
-  './kora-enterprise.js',
-  './kora-erp-guard.js',
-  './kora-nextgen.js',
-  './kora-theme-pro.js',
-  './kora-stage2.js',
-  './kora-stage3-transport.js',
+  './kora-core.js',
+  './kora-grid.js',
+  './kora-trade.js',
+  './kora-ops.js',
+  './kora-admin.js',
   './kora-design-system.js'
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(SHELL_CACHE).then((cache) =>
-      Promise.all(
-        SHELL_ASSETS.map((url) =>
-          fetch(url, { cache: 'no-store' })
-            .then((res) => (res.ok ? cache.put(url, res) : null))
-            .catch(() => null)
-        )
-      )
-    )
+    caches.open(SHELL_CACHE).then(async (cache) => {
+      const results = await Promise.all(
+        SHELL_ASSETS.map(async (url) => {
+          const res = await fetch(url, { cache: 'no-store' });
+          if (!res.ok) throw new Error(`Precache failed: ${url} (${res.status})`);
+          await cache.put(url, res);
+          return url;
+        })
+      );
+      return results;
+    })
   );
   self.skipWaiting();
 });
@@ -52,9 +50,7 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') {
-    self.skipWaiting();
-  }
+  if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('fetch', (event) => {
@@ -64,7 +60,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (!url.protocol.startsWith('http')) return;
 
-  // የቀጥታ API እና የመንገድ ካርታ ጥያቄዎችን ሳይሸጉጥ ወደ ኔትወርክ ማሳለፍ
+  // Never cache live API, Auth, RPC, or OSRM Routing calls
   if (
     url.hostname.includes('supabase.co') ||
     url.hostname.includes('project-osrm.org') ||
@@ -74,25 +70,22 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // የውጭ CDN ፋይሎች (Stale-While-Revalidate)
+  // External CDN libraries & map tiles: Stale-While-Revalidate
   if (url.origin !== self.location.origin) {
     event.respondWith(
       caches.open(CDN_CACHE).then((cache) =>
         cache.match(req).then((hit) => {
-          const netFetch = fetch(req)
-            .then((res) => {
-              if (res && res.ok) cache.put(req, res.clone());
-              return res;
-            })
+          const net = fetch(req)
+            .then((res) => { if (res && res.ok) cache.put(req, res.clone()); return res; })
             .catch(() => hit || new Response('', { status: 503, statusText: 'Offline' }));
-          return hit || netFetch;
+          return hit || net;
         })
       )
     );
     return;
   }
 
-  // የራሱ የአፑ ፋይሎች (Network-First — ሁልጊዜ አዲሱን ቨርዢን እንዲጭን)
+  // Same-origin App Shell: Strictly Network-First
   event.respondWith(
     fetch(req, { cache: 'no-store' })
       .then((res) => {
