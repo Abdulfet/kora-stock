@@ -479,7 +479,7 @@
           <div id="drawerUserName" style="font-size:12.5px;font-weight:900;"></div>
           <div id="drawerUserRole" class="muted-sm" style="color:var(--teal);"></div>
         </div>
-        <span class="pill mono">v33</span>
+        <span class="pill mono">v36</span>
       </div>
       <button type="button" id="btnLogout" class="btn danger sm" onclick="Kora.ui.doLogout()"></button>
     </div>
@@ -566,7 +566,7 @@
 
   <div id="swUpdateBar" class="sw-bar">
     <span id="swUpdateTxt"></span>
-    <button type="button" class="btn teal sm" onclick="location.reload()">↻</button>
+    <button type="button" class="btn teal sm" onclick="Kora.ui.applySwUpdate()">↻</button>
   </div>
   <div id="pdfStage"></div>
 
@@ -593,11 +593,25 @@
     // -------------------------------------------------------------------------
     // Theme, Toast, Busy Guard & Icons
     // -------------------------------------------------------------------------
+    function resolveTheme() {
+      if (K.state.theme === 'light') return 'light';
+      if (K.state.theme === 'auto') {
+        return (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+      }
+      return 'dark';
+    }
+
     function applyTheme() {
-      const th = K.state.theme === 'light' ? 'light' : 'dark';
+      const th = resolveTheme();
       document.documentElement.setAttribute('data-theme', th);
       const m = document.getElementById('metaThemeColor');
       if (m) m.setAttribute('content', th === 'light' ? '#f1f5f9' : '#060a12');
+    }
+
+    if (window.matchMedia) {
+      window.matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => {
+        if (K.state.theme === 'auto') applyTheme();
+      });
     }
 
     function toast(msg, kind = '', undoCb = null) {
@@ -774,7 +788,7 @@
       document.getElementById('lblGatePin').textContent = K.t('gatePin');
       document.getElementById('btnGateEnter').textContent = K.t('gateEnter');
       document.getElementById('btnGateLang').textContent = K.t('langSwitch');
-      document.getElementById('btnGateTheme').innerHTML = `${K.ico(K.state.theme === 'light' ? 'moon' : 'sun', 'ic-xs')}<span>${K.esc(K.state.theme === 'light' ? K.L('ጥቁር', 'Dark') : K.L('ብርሃን', 'Light'))}</span>`;
+      document.getElementById('btnGateTheme').innerHTML = `${K.ico(resolveTheme() === 'light' ? 'moon' : 'sun', 'ic-xs')}<span>${K.esc(K.state.theme === 'auto' ? K.L('ራስ-ሰር', 'Auto') : (resolveTheme() === 'light' ? K.L('ብርሃን', 'Light') : K.L('ጨለማ', 'Dark')))}</span>`;
       document.getElementById('btnGatePinEye').innerHTML = K.ico('eye', 'ic-sm');
 
       const roles = K.t('roles');
@@ -835,6 +849,17 @@
               enTag: res.organization.en_tagline || K.state.org.enTag
             };
           }
+          // Hydrate cloud bootstrap snapshot if available
+          try {
+            const boot = await K.api.getBootstrap(cu.branch_id || null);
+            if (boot?.success) {
+              if (Array.isArray(boot.branches) && boot.branches.length) K.state.branches = boot.branches;
+              if (Array.isArray(boot.inventory) && boot.inventory.length) K.state.inventory = boot.inventory;
+              if (Array.isArray(boot.banks) && boot.banks.length) K.state.banks = boot.banks;
+              if (Array.isArray(boot.suppliers) && boot.suppliers.length) K.state.suppliers = boot.suppliers;
+              if (Array.isArray(boot.customers) && boot.customers.length) K.state.customers = boot.customers;
+            }
+          } catch {}
           K.state.loggedIn = true;
           K.saveState();
           enterApp();
@@ -845,14 +870,28 @@
         return;
       }
 
+      // Local Mode Brute-Force Protection (5 failed attempts -> 5 minute lock)
+      const LOCK_KEY = 'korastock_local_lock_v36';
+      const lockInfo = K.readJson(LOCK_KEY, { count: 0, until: 0 });
+      if (lockInfo.until && Date.now() < lockInfo.until) {
+        const minsLeft = Math.max(1, Math.ceil((lockInfo.until - Date.now()) / 60000));
+        errEl.textContent = `${K.t('gateLocked')} (${minsLeft} ${K.L('ደቂቃ', 'min')})`;
+        errEl.classList.add('show');
+        return;
+      }
+
       const chosenId = document.getElementById('selGateUser')?.value;
       const u = K.state.users.find((x) => K.sameId(x.id, chosenId) && String(x.pin) === pin);
       if (!u) {
         K.vib([50, 30, 50]);
-        errEl.textContent = K.t('gateErrPin');
+        const nextCnt = Number(lockInfo.count || 0) + 1;
+        const until = nextCnt >= 5 ? (Date.now() + 5 * 60 * 1000) : 0;
+        K.writeJson(LOCK_KEY, { count: until ? 0 : nextCnt, until });
+        errEl.textContent = until ? K.t('gateLocked') : K.t('gateErrPin');
         errEl.classList.add('show');
         return;
       }
+      K.removeKey(LOCK_KEY);
       K.state.activeUserId = u.id;
       K.state.loggedIn = true;
       K.saveState();
@@ -910,9 +949,9 @@
       document.getElementById('btnClrSearch').innerHTML = K.ico('close', 'ic-xs');
       document.getElementById('topBrand').textContent = K.getOrgName();
       document.getElementById('topSub').textContent = K.getOrgTag();
-      document.getElementById('globalSearch').placeholder = K.t('searchPh');
+      document.getElementById('globalSearch').placeholder = typeof K.getSearchPlaceholder === 'function' ? K.getSearchPlaceholder() : K.t('searchPh');
       document.getElementById('btnLangTop').textContent = K.t('langShort');
-      document.getElementById('btnThemeTop').innerHTML = K.ico(K.state.theme === 'light' ? 'moon' : 'sun', 'ic-xs');
+      document.getElementById('btnThemeTop').innerHTML = K.ico(resolveTheme() === 'light' ? 'moon' : 'sun', 'ic-xs');
 
       const eyeBtn = document.getElementById('btnPrivacyEye');
       eyeBtn.innerHTML = K.ico(K.state.privacyBlur ? 'eyeOff' : 'eye', 'ic-xs');
@@ -971,23 +1010,29 @@
       const pwaBtn = document.getElementById('btnInstallPwa');
       if (pwaBtn && deferredInstall) { pwaBtn.style.display = 'inline-flex'; pwaBtn.textContent = K.t('installApp'); }
 
-      const pendCnt = (K.state.pendingApprovals || []).length;
+      const pendLeaves = (K.state.hr?.leaves || []).filter((l) => l.status === 'PENDING').length;
+      const pendCnt = (K.state.pendingApprovals || []).length + pendLeaves;
+      const thBadge = K.state.theme === 'light' ? K.L('ብርሃን', 'Light') : (K.state.theme === 'auto' ? K.L('ራስ-ሰር', 'Auto') : K.L('ጨለማ', 'Dark'));
       const items = [
+        // 1. Daily Operations (Highest Priority)
         { k: 'approvals', ico: 'check', lbl: K.t('mApprovals'), show: K.isOwner() || K.hasPerm('approve'), badge: pendCnt },
+        { k: 'expenses', ico: 'expense', lbl: K.t('mExpenses'), show: K.hasPerm('banks') },
+        { k: 'erp', ico: 'shield', lbl: K.t('mErp'), show: true },
+        { k: 'market', ico: 'market', lbl: K.t('mMarket'), show: K.hasPerm('sellPrice') || K.hasPerm('banks') },
+        // 2. Master Records
         { k: 'items', ico: 'box', lbl: K.t('mItems'), show: true },
         { k: 'customers', ico: 'users', lbl: K.t('mCustomers'), show: K.hasPerm('sellPrice') || K.hasPerm('banks') },
         { k: 'suppliers', ico: 'supplier', lbl: K.t('mSuppliers'), show: K.hasPerm('sellPrice') || K.hasPerm('costPrice') || K.hasPerm('banks') },
         { k: 'banks', ico: 'bank', lbl: K.t('mBanks'), show: K.hasPerm('banks') },
-        { k: 'expenses', ico: 'expense', lbl: K.t('mExpenses'), show: K.hasPerm('banks') },
         { k: 'branches', ico: 'branch', lbl: K.t('mBranches'), show: K.isOwner() || K.hasPerm('banks') },
         { k: 'racks', ico: 'map', lbl: K.t('rackMap'), show: true },
-        { k: 'market', ico: 'market', lbl: K.t('mMarket'), show: K.hasPerm('sellPrice') || K.hasPerm('banks') },
-        { k: 'erp', ico: 'shield', lbl: K.t('mErp'), show: true },
-        { k: 'nextgen', ico: 'sparkles', lbl: K.t('mNextGen'), show: true },
+        // 3. Workforce, Tools & System Settings
         { k: 'users', ico: 'users', lbl: K.t('mUsers'), show: true },
-        { k: 'channels', ico: 'send', lbl: K.t('mChannels'), show: K.isOwner() || K.hasPerm('banks') },
         { k: 'formCfg', ico: 'form', lbl: K.t('mFormCfg'), show: true, fn: 'Kora.ui.closeDrawer();KoraAdmin.openFormCfgModal()' },
+        { k: 'channels', ico: 'send', lbl: K.t('mChannels'), show: K.isOwner() || K.hasPerm('banks') },
+        { k: 'nextgen', ico: 'sparkles', lbl: K.t('mNextGen'), show: true },
         { k: 'backup', ico: 'db', lbl: K.t('mBackup'), show: K.isOwner() },
+        { k: 'themeBtn', ico: resolveTheme() === 'light' ? 'sun' : 'moon', lbl: K.L('የገጽታ ቀለም', 'Appearance'), show: true, fn: 'Kora.ui.toggleTheme()', pill: thBadge },
         { k: 'settings', ico: 'settings', lbl: K.t('mSettings'), show: K.isOwner() }
       ];
 
@@ -997,7 +1042,7 @@
         return `
           <button type="button" class="drawer-item ${active ? 'active' : ''}" onclick="${click}">
             <span class="drawer-item-l">${K.ico(x.ico, 'ic-sm')}<span>${K.esc(x.lbl)}</span></span>
-            ${x.badge ? `<span class="badge-cnt">${x.badge}</span>` : ''}
+            ${x.badge ? `<span class="badge-cnt">${x.badge}</span>` : (x.pill ? `<span class="pill teal">${K.esc(x.pill)}</span>` : '')}
           </button>`;
       }).join('');
     }
@@ -1167,12 +1212,30 @@
       verifyPin, closePinModal, confirmPinModal, initSigPad, clearSig, readSig,
       renderAll, renderView, openDrawer, closeDrawer, switchMainTab, switchSubTab, openSetup, exitTallyFocus,
       setLoginMode, toggleEye, doLogin, doLogout,
-      toggleTheme() {
-        K.vib(14);
-        K.state.theme = K.state.theme === 'light' ? 'dark' : 'light';
-        try { localStorage.setItem(K.CONFIG.THEME_KEY, K.state.theme); } catch {}
+      setTheme(mode) {
+        const valid = ['dark', 'light', 'auto'].includes(mode) ? mode : 'dark';
+        K.state.theme = valid;
+        try { localStorage.setItem(K.CONFIG.THEME_KEY, valid); } catch {}
         K.saveState();
         if (K.state.loggedIn) renderAll(); else renderGate();
+      },
+      toggleTheme() {
+        K.vib(14);
+        const order = ['dark', 'light', 'auto'];
+        const next = order[(order.indexOf(K.state.theme) + 1) % order.length];
+        this.setTheme(next);
+        const lbl = next === 'light' ? K.L('የብርሃን ገጽታ', 'Light Mode') : (next === 'auto' ? K.L('ራስ-ሰር ገጽታ', 'Auto Theme') : K.L('የጨለማ ገጽታ', 'Dark Mode'));
+        toast(lbl);
+      },
+      applySwUpdate() {
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.getRegistrations().then((regs) => {
+            regs.forEach((r) => { if (r.waiting) r.waiting.postMessage({ type: 'SKIP_WAITING' }); });
+            setTimeout(() => location.reload(), 180);
+          }).catch(() => location.reload());
+        } else {
+          location.reload();
+        }
       },
       toggleLang() {
         K.vib(14);
@@ -1228,13 +1291,17 @@
 
     // Register Service Worker with Update Prompt
     if ('serviceWorker' in navigator) {
+      let swReloading = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!swReloading) { swReloading = true; location.reload(); }
+      });
       navigator.serviceWorker.register('./sw.js').then((reg) => {
         reg.addEventListener('updatefound', () => {
           const nw = reg.installing;
           if (!nw) return;
           nw.addEventListener('statechange', () => {
             if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-              document.getElementById('swUpdateTxt').textContent = K.L('አዲስ እትም (v33) ዝግጁ ነው', 'New version (v33) ready');
+              document.getElementById('swUpdateTxt').textContent = K.L('አዲስ እትም (v36) ዝግጁ ነው', 'New version (v36) ready');
               document.getElementById('swUpdateBar').classList.add('show');
             }
           });
@@ -1243,6 +1310,7 @@
     }
   })();
   </script>
+
   <script src="./kora-design-system.js"></script>
 </body>
 </html>

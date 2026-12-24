@@ -27,9 +27,6 @@
     retry: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>'
   };
 
-  // ---------------------------------------------------------------------------
-  // 1. Native Kora v2.0 Design System & Missing Grid CSS (Zero !important Wars)
-  // ---------------------------------------------------------------------------
   function injectDesignSystemCss() {
     let st = document.getElementById('koraDesignSystemCss');
     if (!st) {
@@ -39,7 +36,6 @@
     }
 
     st.textContent = `
-      /* WCAG 2.2 AA Contrast Refinements (Respects data-theme="dark" & "light") */
       :root {
         --ks-skel-a: #131d2f;
         --ks-skel-b: #1f2e47;
@@ -51,7 +47,6 @@
         --ks-skel-b: #f1f5f9;
       }
 
-      /* Tabular numerals & Accessible Focus Rings */
       .kpi-val, .t-kpi-val, .b-dot, .mono, td.num, .pill, .badge-cnt, .nav-badge {
         font-variant-numeric: tabular-nums;
       }
@@ -61,7 +56,6 @@
         box-shadow: var(--ks-focus);
       }
 
-      /* Comfortable Mobile Touch Targets (40-44px without breaking 1-screen Tally) */
       .icon-btn { min-width: 38px; min-height: 38px; }
       .icon-btn.sm { min-width: 34px; min-height: 34px; }
       .subtab { min-height: 36px; display: inline-flex; align-items: center; }
@@ -74,7 +68,6 @@
       .kg-fbtn, .kg-stab, .kg-mitem { min-height: 38px; }
       .kg-resizer { width: 18px; right: -7px; }
 
-      /* Missing KoraGrid CSS Classes (Fixes invisible row selection & action bar!) */
       tr.kg-adj td:not(.kg-rn) { background: rgba(14, 165, 233, 0.14); }
       tr.kg-sel td:not(.kg-rn) {
         background: rgba(20, 184, 166, 0.22) !important;
@@ -96,13 +89,11 @@
         color: var(--text);
       }
 
-      /* Tablet / Desktop Responsive Container Scaling */
       @media (min-width: 820px) {
         .shell { max-width: 1020px; }
         .bottom-nav { max-width: 560px; }
       }
 
-      /* Swipe-Right Exit Visual Indicator */
       #ksSwipePill {
         position: fixed; left: 0; top: 50%; transform: translate(-110%, -50%);
         z-index: 960; pointer-events: none; height: 42px; padding: 0 14px 0 10px;
@@ -111,7 +102,6 @@
         box-shadow: 0 8px 24px var(--shadow); opacity: 0; transition: opacity 0.14s ease;
       }
 
-      /* Top Async Network Progress Bar */
       @keyframes ksTopProg { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
       @keyframes ksShimmer { 0% { background-position: -220% 0; } 100% { background-position: 220% 0; } }
       #ksTopLoader {
@@ -125,7 +115,6 @@
         background: var(--teal); animation: ksTopProg 1.05s infinite ease-in-out;
       }
 
-      /* Skeletons, Empty State & Offline/Error Banners */
       .ks-skel {
         border-radius: 9px;
         background: linear-gradient(90deg, var(--ks-skel-a) 25%, var(--ks-skel-b) 50%, var(--ks-skel-a) 75%);
@@ -158,9 +147,6 @@
     `;
   }
 
-  // ---------------------------------------------------------------------------
-  // 2. Real Android Back-Button History Stack (Fixes PWA Exit Bug!)
-  // ---------------------------------------------------------------------------
   function installHistoryBackStack() {
     const K = getK();
     if (!K || !K.ui || global._ksHistoryHooked) return;
@@ -204,9 +190,6 @@
     });
   }
 
-  // ---------------------------------------------------------------------------
-  // 3. Mobile Swipe-Right to Exit Focus Mode (Tally & Live Grid)
-  // ---------------------------------------------------------------------------
   function installSwipeExit() {
     if (global._ksSwipeExitDone) return;
     global._ksSwipeExitDone = true;
@@ -271,9 +254,6 @@
     document.addEventListener('touchcancel', done, { passive: true });
   }
 
-  // ---------------------------------------------------------------------------
-  // 4. Network Loader, Offline Resilience Banner & UX Helpers (No Heavy Observer!)
-  // ---------------------------------------------------------------------------
   let inflight = 0;
   function installNetworkUX() {
     if (global._ksNetUxDone || typeof global.fetch !== 'function') return;

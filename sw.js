@@ -21,15 +21,13 @@ const SHELL_ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(SHELL_CACHE).then(async (cache) => {
-      const results = await Promise.all(
+      await Promise.all(
         SHELL_ASSETS.map(async (url) => {
           const res = await fetch(url, { cache: 'no-store' });
           if (!res.ok) throw new Error(`Precache failed: ${url} (${res.status})`);
           await cache.put(url, res);
-          return url;
         })
       );
-      return results;
     })
   );
   self.skipWaiting();

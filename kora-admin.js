@@ -1,9 +1,15 @@
 // =============================================================================
-// ኮራ ስቶክ (Kora Stock v2.0) — Admin, Setup, Market, ERP & Next-Gen (kora-admin.js)
-// Covers: Catalog/Items + Bulk Import, Branches + Period Locks, Racks CRUD,
-// Banks, Suppliers, Customers, Expenses, Team + Change PIN, Channels, Approvals,
-// Market, ERP Control (FT/Pad/Damage/Handover/Audit), Next-Gen (PhotoDot/BT/GPS/
-// Commissions), Backup/Restore, Form Settings & System Settings.
+// ኮራ ስቶክ (Kora Stock v2.0 — v36) — Admin, HR, Market 2.0, ERP & Next-Gen
+// (kora-admin.js)
+// Covers:
+// • Strict RBAC Enforcement on all Admin/Finance/Config mutations (OWASP A01)
+// • Cascade Branch & Bank Rename (protects stock & accounting keys)
+// • Catalog/Items + Smart Bulk Import, Branches + Period Locks, Racks CRUD
+// • Banks, Suppliers, Customers, Expenses, Channels, Approvals
+// • Workforce & HR (Team + Change PIN, Shift Schedules, Leave Requests, Payroll)
+// • Market 2.0 (Tiered Bulk Pricing, Cart/RFQ -> Proforma, Safe External Links)
+// • ERP Control (FT/Pad/Damage/Dual-PIN Handover/Audit) & Next-Gen Tools
+// • Prototype-Pollution-Safe Backup/Restore + Dynamic No-Code Form Builder
 // =============================================================================
 (function (global) {
   'use strict';
@@ -14,11 +20,23 @@
 
   let erpSub = 'ft';       // 'ft' | 'pad' | 'damage' | 'handover' | 'audit'
   let ngSub = 'photodot';  // 'photodot' | 'bt' | 'gps' | 'comm'
+  let hrSub = 'staff';     // 'staff' | 'schedule' | 'leave' | 'payroll'
+  let formCfgTab = 'sales';
   let pdImg = null, pdDots = [], pdZoom = 1, pdImgData = '';
   let btDevice = null, btChar = null;
   let ftPhotoDraft = '';
   let adPhotoDraft = '';
   let dmgPhotoDraft = '';
+  let marketCart = [];     // [{ id, itemId, title, price, qty, unit }]
+
+  function ensureHrState() {
+    if (!K.state.hr || typeof K.state.hr !== 'object') {
+      K.state.hr = { schedules: [], leaves: [], advances: [], payrolls: [] };
+    }
+    ['schedules', 'leaves', 'advances', 'payrolls'].forEach((k) => {
+      if (!Array.isArray(K.state.hr[k])) K.state.hr[k] = [];
+    });
+  }
 
   function normalizeEthPhone(raw) {
     const d = String(raw || '').replace(/[^\d]/g, '');
@@ -31,8 +49,86 @@
     return String(raw || '').trim().replace(/^https?:\/\/(t\.me|telegram\.me)\//i, '').replace(/^@+/, '').split(/[/?#]/)[0];
   }
 
+  function sanitizeJsonObj(val) {
+    if (Array.isArray(val)) return val.map(sanitizeJsonObj);
+    if (val && typeof val === 'object') {
+      const out = {};
+      for (const [k, v] of Object.entries(val)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+        out[k] = sanitizeJsonObj(v);
+      }
+      return out;
+    }
+    return val;
+  }
+
+  // Cascade branch rename across every ledger & stock map so zero records are orphaned
+  function cascadeBranchRename(oldName, newName) {
+    if (!oldName || !newName || oldName === newName) return;
+    (K.state.inventory || []).forEach((it) => {
+      if (it.branchStock && Object.prototype.hasOwnProperty.call(it.branchStock, oldName)) {
+        it.branchStock[newName] = K.round4(Number(it.branchStock[newName] || 0) + Number(it.branchStock[oldName] || 0));
+        delete it.branchStock[oldName];
+      }
+    });
+    const fixBr = (arr, field = 'branch') => (arr || []).forEach((r) => { if (r && r[field] === oldName) r[field] = newName; });
+    fixBr(K.state.warehouseLedger);
+    fixBr(K.state.salesLedger);
+    fixBr(K.state.purchasesLedger);
+    fixBr(K.state.creditLedger);
+    fixBr(K.state.cashLedger);
+    fixBr(K.state.expensesLedger);
+    fixBr(K.state.racks);
+    fixBr(K.state.gatePasses);
+    fixBr(K.state.shifts);
+    fixBr(K.state.users);
+    fixBr(K.state.pendingApprovals);
+    fixBr(K.state.pendingFinanceDeliveries);
+    fixBr(K.state.damagedStock);
+    fixBr(K.state.handovers);
+    fixBr(K.state.geoLogs);
+    fixBr(K.state.padVoids);
+    fixBr(K.state.branchTransfers, 'fromBranch');
+    fixBr(K.state.branchTransfers, 'toBranch');
+    fixBr(K.state.dispatchOrders, 'pickup');
+    if (K.state.hr?.schedules) fixBr(K.state.hr.schedules);
+
+    // Bin slots keys: 'oldName|A-01' -> 'newName|A-01'
+    const nextBins = {};
+    Object.entries(K.state.binSlots || {}).forEach(([k, v]) => {
+      if (k.startsWith(oldName + '|')) nextBins[newName + k.slice(oldName.length)] = v;
+      else nextBins[k] = v;
+    });
+    K.state.binSlots = nextBins;
+
+    if (K.state.periodLocks && Object.prototype.hasOwnProperty.call(K.state.periodLocks, oldName)) {
+      K.state.periodLocks[newName] = K.state.periodLocks[oldName];
+      delete K.state.periodLocks[oldName];
+    }
+    if (K.state.branchScope === oldName) K.state.branchScope = newName;
+    if (K.state.tally?.audit?.branch === oldName) K.state.tally.audit.branch = newName;
+  }
+
+  // Cascade bank rename across payments, cashLedger, expenses, transfers & FT refs
+  function cascadeBankRename(oldName, newName) {
+    if (!oldName || !newName || oldName === newName) return;
+    const fixPays = (arr) => (arr || []).forEach((r) => {
+      (r.payments || []).forEach((p) => { if (p.method === oldName) p.method = newName; });
+    });
+    fixPays(K.state.salesLedger);
+    fixPays(K.state.purchasesLedger);
+    (K.state.cashLedger || []).forEach((t) => { if (t.bank === oldName) t.bank = newName; });
+    (K.state.expensesLedger || []).forEach((e) => { if (e.bank === oldName) e.bank = newName; });
+    (K.state.bankTransfers || []).forEach((bt) => {
+      if (bt.fromBank === oldName) bt.fromBank = newName;
+      if (bt.toBank === oldName) bt.toBank = newName;
+    });
+    (K.state.creditLedger || []).forEach((c) => { if (c.approvedBank === oldName) c.approvedBank = newName; });
+    (K.state.ftRefs || []).forEach((f) => { if (f.bank === oldName) f.bank = newName; });
+  }
+
   // ---------------------------------------------------------------------------
-  // 1. Setup / Admin Main Router (Enforces Permissions!)
+  // 1. Setup / Admin Main Router (Strict RBAC Guard)
   // ---------------------------------------------------------------------------
   function renderSetupPage(page, root) {
     if (!K.canAccessMainTab('setup:' + page)) {
@@ -49,7 +145,7 @@
     if (page === 'suppliers') { renderSuppliersPage(root, q); return; }
     if (page === 'customers') { renderCustomersPage(root, q, priv); return; }
     if (page === 'expenses') { renderExpensesPage(root, q, priv); return; }
-    if (page === 'users') { renderUsersPage(root, q); return; }
+    if (page === 'users') { renderUsersPage(root, q, priv); return; }
     if (page === 'channels') { renderChannelsPage(root, q); return; }
     if (page === 'approvals') { renderApprovalsPage(root); return; }
     if (page === 'market') { renderMarketPage(root, q); return; }
@@ -61,7 +157,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 2. Catalog / Items CRUD + Smart Bulk Import (Skips Header Row!)
+  // 2. Catalog / Items CRUD + Smart Bulk Import (Skips Header Row)
   // ---------------------------------------------------------------------------
   function renderItemsPage(root, q, priv) {
     const br = K.state.branchScope;
@@ -143,7 +239,6 @@
   function saveItem(editId) {
     const name = K.formatSmartDim((document.getElementById('imName')?.value || '').trim());
     if (!name) return;
-    // Duplicate item name guard!
     const dup = K.state.inventory.find((x) => !K.sameId(x.id, editId) && x.name.toLowerCase() === name.toLowerCase());
     if (dup) { K.ui?.toast(K.L('ይህ የዕቃ ስም ቀድሞ ተመዝግቧል', 'Item name already exists'), 'err'); return; }
 
@@ -185,6 +280,7 @@
   }
 
   function delItem(id) {
+    if (!K.isOwner()) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     const it = K.state.inventory.find((x) => K.sameId(x.id, id));
     if (!it) return;
     if (K.getReservedQty(it.id, 'all') > 0) {
@@ -207,7 +303,7 @@
       <div class="sub-card">
         <label class="lbl">${K.esc(K.t('mBranches'))}</label>
         <select id="biBr" class="sel sm">${K.state.branches.map((b) => `<option value="${K.esc(b.name)}">${K.esc(b.name)}</option>`).join('')}</select>
-        <label class="lbl">${K.esc(K.L('ከExcel ኮፒ አድርገው ይለጥፉ (ምድብ፣ ዕቃ፣ ብዛት)', 'Paste from Excel (Category, Item, Qty)'))}</label>
+        <label class="lbl">${K.esc(K.L('ከሠንጠረዥ ኮፒ አድርገው ይለጥፉ (ምድብ፣ ዕቃ፣ ብዛት)', 'Paste rows (Category, Item, Qty)'))}</label>
         <textarea id="biTxt" class="txtarea" placeholder="ብረት, 20x20x1.5, 50&#10;ብረት, 30x30x1.5, 40"></textarea>
       </div>`, `
       <button type="button" class="btn muted" onclick="Kora.ui.closeModal()">${K.esc(K.t('cancel'))}</button>
@@ -225,7 +321,6 @@
       const parts = (line.includes('\t') ? line.split('\t') : line.split(',')).map((s) => s.trim());
       const [c0 = '', c1 = '', c2 = ''] = parts;
       if (!c0) return;
-      // Skip Excel header rows cleanly!
       if (idx === 0 && (headerRe.test(c0) || headerRe.test(c1) || headerRe.test(c2))) return;
 
       let name = '', qty = 0;
@@ -257,7 +352,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 3. Branches + Period Locks + Racks CRUD
+  // 3. Branches (Cascade Rename) + Period Locks + Racks CRUD
   // ---------------------------------------------------------------------------
   function renderBranchesPage(root, q) {
     const list = K.state.branches.filter((b) => !q || `${b.name} ${b.code}`.toLowerCase().includes(q));
@@ -289,6 +384,7 @@
   }
 
   function openBranchModal(editId) {
+    if (!K.isOwner() && !K.hasPerm('banks')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     const b = editId ? K.state.branches.find((x) => K.sameId(x.id, editId)) : null;
     K.ui?.openModal(b ? K.t('edit') : K.t('mBranches'), `
       <div class="sub-card">
@@ -310,6 +406,7 @@
   }
 
   function saveBranch(editId) {
+    if (!K.isOwner() && !K.hasPerm('banks')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     const name = (document.getElementById('brN')?.value || '').trim();
     const code = (document.getElementById('brC')?.value || '').trim().toUpperCase();
     if (!name || !code) return;
@@ -324,7 +421,11 @@
     };
     if (editId) {
       const b = K.state.branches.find((x) => K.sameId(x.id, editId));
-      if (b) Object.assign(b, data);
+      if (b) {
+        const oldName = b.name;
+        Object.assign(b, data);
+        if (oldName !== name) cascadeBranchRename(oldName, name);
+      }
     } else {
       K.state.branches.push({ id: 'br_' + Date.now(), type: 'branch', seq: 1, ...data });
     }
@@ -333,6 +434,7 @@
   }
 
   function openPeriodLockModal(brName) {
+    if (!K.isOwner()) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     const cur = K.state.periodLocks?.[brName] || '';
     K.ui?.openModal(`${K.t('periodLock')} · ${brName}`, `
       <div class="sub-card">
@@ -405,17 +507,24 @@
   }
 
   function delRack(id) {
+    if (!K.isOwner() && !K.hasPerm('banks')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     K.state.racks = (K.state.racks || []).filter((x) => !K.sameId(x.id, id));
     K.saveState(); K.ui?.renderView();
   }
 
   // ---------------------------------------------------------------------------
-  // 4. Banks, Suppliers, Customers, Expenses, Users (+ Change PIN), Channels, Approvals
+  // 4. Banks (Cascade Rename), Suppliers, Customers, Expenses, Channels, Approvals
   // ---------------------------------------------------------------------------
   function renderBanksPage(root, q, priv) {
     const list = K.computeBankMetrics().filter((b) => !q || `${b.name} ${b.acc}`.toLowerCase().includes(q));
     root.innerHTML = `
-      <div class="card-row"><button type="button" class="btn teal sm" onclick="KoraAdmin.openBankModal(null)">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.t('mBanks'))}</span></button><span class="pill">${list.length}</span></div>
+      <div class="card-row">
+        <div style="display:flex;gap:5px;">
+          <button type="button" class="btn teal sm" onclick="KoraAdmin.openBankModal(null)">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.t('mBanks'))}</span></button>
+          ${K.state.banks.length >= 2 && global.KoraTrade?.openBankTransferModal ? `<button type="button" class="btn muted sm" onclick="KoraTrade.openBankTransferModal()">⇄ ${K.esc(K.L('ዝውውር', 'Transfer'))}</button>` : ''}
+        </div>
+        <span class="pill">${list.length}</span>
+      </div>
       <div class="cards-grid">
         ${list.map((b) => `
           <div class="card">
@@ -427,6 +536,7 @@
   }
 
   function openBankModal(editId) {
+    if (!K.hasPerm('banks')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     const b = editId ? K.state.banks.find((x) => K.sameId(x.id, editId)) : null;
     K.ui?.openModal(b ? K.t('edit') : K.t('mBanks'), `
       <div class="sub-card">
@@ -440,6 +550,7 @@
   }
 
   function saveBank(editId) {
+    if (!K.hasPerm('banks')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     const name = (document.getElementById('bkN')?.value || '').trim();
     if (!name) return;
     const dup = K.state.banks.find((x) => !K.sameId(x.id, editId) && x.name.toLowerCase() === name.toLowerCase());
@@ -447,10 +558,15 @@
     const data = { name, acc: (document.getElementById('bkA')?.value || '-').trim(), opening: Math.max(0, Number(document.getElementById('bkO')?.value || 0)), isCash: Boolean(document.getElementById('bkC')?.checked) };
     if (editId) {
       const b = K.state.banks.find((x) => K.sameId(x.id, editId));
-      if (b) Object.assign(b, data);
+      if (b) {
+        const oldName = b.name;
+        Object.assign(b, data);
+        if (oldName !== name) cascadeBankRename(oldName, name);
+      }
     } else {
       K.state.banks.push({ id: 'bk_' + Date.now(), ...data });
     }
+    K.logAudit('BANK_SAVE', name, data.acc);
     K.saveState(); K.ui?.closeModal(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
 
@@ -468,6 +584,7 @@
   }
 
   function openSupplierModal(editId) {
+    if (!K.hasPerm('sellPrice') && !K.hasPerm('costPrice') && !K.hasPerm('banks')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     const s = editId ? K.state.suppliers.find((x) => K.sameId(x.id, editId)) : null;
     K.ui?.openModal(s ? K.t('edit') : K.t('mSuppliers'), `
       <div class="sub-card">
@@ -480,6 +597,7 @@
   }
 
   function saveSupplier(editId) {
+    if (!K.hasPerm('sellPrice') && !K.hasPerm('costPrice') && !K.hasPerm('banks')) return;
     const name = (document.getElementById('spN')?.value || '').trim();
     if (!name) return;
     const data = { name, phone: (document.getElementById('spP')?.value || '').trim(), category: (document.getElementById('spC')?.value || '-').trim() };
@@ -506,7 +624,9 @@
   }
 
   function openCustomerModal(editId) {
+    if (!K.hasPerm('sellPrice') && !K.hasPerm('banks')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     const c = editId ? K.state.customers.find((x) => K.sameId(x.id, editId)) : null;
+    const cfHtml = typeof K.renderCustomFieldsHtml === 'function' ? K.renderCustomFieldsHtml('customer', c?.customFields || {}, 'cu_cf_') : '';
     K.ui?.openModal(c ? K.t('edit') : K.t('mCustomers'), `
       <div class="sub-card">
         <input id="cuN" class="inp sm" value="${K.esc(c?.name || '')}" placeholder="${K.esc(K.t('customer'))}">
@@ -515,15 +635,18 @@
           <div><label class="lbl">${K.esc(K.L('የዱቤ ገደብ', 'Credit Limit'))}</label><input id="cuL" type="number" min="0" class="inp sm mono" value="${c?.creditLimit ?? 0}"></div>
           <div><label class="lbl">${K.esc(K.L('ቀናት', 'Days'))}</label><input id="cuD" type="number" min="1" class="inp sm mono" value="${c?.creditDays ?? 14}"></div>
         </div>
+        ${cfHtml}
       </div>`, `
       <button type="button" class="btn muted" onclick="Kora.ui.closeModal()">${K.esc(K.t('cancel'))}</button>
       <button type="button" class="btn teal" onclick="KoraAdmin.saveCustomer('${K.escJs(editId || '')}')">${K.esc(K.t('save'))}</button>`);
   }
 
   function saveCustomer(editId) {
+    if (!K.hasPerm('sellPrice') && !K.hasPerm('banks')) return;
     const name = (document.getElementById('cuN')?.value || '').trim();
     if (!name) return;
-    const data = { name, phone: (document.getElementById('cuP')?.value || '').trim(), creditLimit: Math.max(0, Number(document.getElementById('cuL')?.value || 0)), creditDays: Math.max(1, Number(document.getElementById('cuD')?.value || 14)) };
+    const customFields = typeof K.readCustomFields === 'function' ? K.readCustomFields('customer', 'cu_cf_') : {};
+    const data = { name, phone: (document.getElementById('cuP')?.value || '').trim(), creditLimit: Math.max(0, Number(document.getElementById('cuL')?.value || 0)), creditDays: Math.max(1, Number(document.getElementById('cuD')?.value || 14)), customFields };
     if (editId) { const c = K.state.customers.find((x) => K.sameId(x.id, editId)); if (c) Object.assign(c, data); }
     else K.state.customers.push({ id: 'cu_' + Date.now(), ...data });
     K.saveState(); K.ui?.closeModal(); K.ui?.renderView(); K.ui?.toast(K.t('savedOk'), 'ok');
@@ -545,6 +668,7 @@
   }
 
   function openExpenseModal() {
+    if (!K.hasPerm('banks')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     const br = K.state.branchScope !== 'all' ? K.state.branchScope : (K.state.branches[0]?.name || '');
     K.ui?.openModal(K.t('mExpenses'), `
       <div class="sub-card">
@@ -560,43 +684,264 @@
   }
 
   function saveExpense() {
+    if (!K.hasPerm('banks')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     const title = (document.getElementById('exT')?.value || '').trim();
     const amount = K.round2(Math.max(0, Number(document.getElementById('exA')?.value || 0)));
     if (!title || amount <= 0) return;
     const bank = document.getElementById('exB')?.value || K.state.banks[0]?.name || '';
     const branch = document.getElementById('exBr')?.value || '';
-    K.state.expensesLedger.push({ id: 'ex_' + Date.now(), title, amount, bank, branch, date: K.todayEatIso() });
+    K.state.expensesLedger.push({ id: 'ex_' + Date.now(), title, amount, bank, branch, date: K.todayEatIso(), createdTs: Date.now() });
     K.logAudit('EXPENSE_ADD', title, `${K.fmtMoney(amount)} (${bank})`);
     K.saveState(); K.ui?.closeModal(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
 
-  function renderUsersPage(root, q) {
+  // ---------------------------------------------------------------------------
+  // 4B. Workforce & HR (Team + PIN, Shift Schedules, Leave Requests, Payroll)
+  // ---------------------------------------------------------------------------
+  function renderUsersPage(root, q, priv) {
+    ensureHrState();
     const roles = K.t('roles');
-    const list = K.state.users.filter((u) => !q || `${u.name} ${u.roleKey} ${u.branch}`.toLowerCase().includes(q));
-    root.innerHTML = `
-      <div class="card-row">
-        <div style="display:flex;gap:5px;">
-          ${K.isOwner() ? `<button type="button" class="btn teal sm" onclick="KoraAdmin.openUserModal(null)">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.t('mUsers'))}</span></button>` : ''}
-          <button type="button" class="btn primary sm" onclick="KoraAdmin.openChangePinModal()">${K.ico('key', 'ic-xs')}<span>${K.esc(K.t('mPin'))}</span></button>
+    const canPay = K.isOwner() || K.hasPerm('banks');
+    const tabs = [
+      ['staff', K.L('ሰራተኞች', 'Team')],
+      ['schedule', K.L('ስምሪት / ፈረቃ', 'Schedules')],
+      ['leave', K.L('ፍቃድ', 'Leave')],
+      ...(canPay ? [['payroll', K.L('ደመወዝ', 'Payroll')]] : [])
+    ];
+    if (hrSub === 'payroll' && !canPay) hrSub = 'staff';
+
+    let body = '';
+    if (hrSub === 'schedule') {
+      const list = K.state.hr.schedules.filter((s) => !q || `${s.userName} ${s.branch} ${s.slot}`.toLowerCase().includes(q));
+      body = `
+        <div class="card-row">
+          ${K.isOwner() ? `<button type="button" class="btn teal sm" onclick="KoraAdmin.openScheduleModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.L('አዲስ ስምሪት', 'Assign Shift'))}</span></button>` : '<span></span>'}
+          <span class="pill">${list.length}</span>
         </div>
-        <span class="pill">${list.length}</span>
-      </div>
-      <div class="cards-grid">
-        ${list.map((u) => `
-          <div class="card">
-            <div class="card-row"><b>${K.esc(u.name)}</b><span class="pill ${u.roleKey === 'owner' ? 'teal' : 'primary'}">${K.esc(roles[u.roleKey] || u.roleKey)}</span></div>
-            <div class="muted-sm">${K.esc(u.branch === 'all' ? K.t('allBranches') : u.branch)}</div>
-            ${K.isOwner() ? `
-              <div style="display:flex;gap:5px;">
-                <button type="button" class="btn muted sm" onclick="KoraAdmin.openUserModal('${K.escJs(u.id)}')">${K.ico('edit', 'ic-xs')}<span>${K.esc(K.t('edit'))}</span></button>
-                ${!K.sameId(u.id, K.state.activeUserId) && u.roleKey !== 'owner' ? `<button type="button" class="btn danger sm" onclick="KoraAdmin.delUser('${K.escJs(u.id)}')">${K.ico('trash', 'ic-xs')}</button>` : ''}
-              </div>` : ''}
-          </div>`).join('')}
-      </div>`;
+        <div class="cards-grid">
+          ${list.map((s) => `
+            <div class="card">
+              <div class="card-row"><b>${K.esc(s.userName)}</b><span class="pill teal">${K.esc(s.slot)}</span></div>
+              <div class="muted-sm">${K.esc(s.branch)} · ${K.esc(s.days || K.L('ሰኞ – ቅዳሜ', 'Mon – Sat'))}${s.note ? ` · ${K.esc(s.note)}` : ''}</div>
+              ${K.isOwner() ? `<button type="button" class="btn danger sm" style="width:fit-content;" onclick="KoraAdmin.delSchedule('${K.escJs(s.id)}')">${K.ico('trash', 'ic-xs')}</button>` : ''}
+            </div>`).join('') || `<div class="card" style="text-align:center;color:var(--muted);">${K.esc(K.t('noData'))}</div>`}
+        </div>`;
+    } else if (hrSub === 'leave') {
+      const me = K.curUser();
+      const list = K.state.hr.leaves.filter((lv) => (K.isOwner() || K.hasPerm('approve') || K.sameId(lv.userId, me.id)) && (!q || `${lv.userName} ${lv.kind} ${lv.reason}`.toLowerCase().includes(q)));
+      const stLbl = (st) => st === 'APPROVED' ? K.L('ጸድቋል', 'Approved') : (st === 'REJECTED' ? K.L('ውድቅ ሆኗል', 'Rejected') : K.L('በመጠባበቅ ላይ', 'Pending'));
+      body = `
+        <div class="card-row">
+          <button type="button" class="btn teal sm" onclick="KoraAdmin.openLeaveModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.L('የፍቃድ ጥያቄ', 'Request Leave'))}</span></button>
+          <span class="pill">${list.length}</span>
+        </div>
+        <div class="cards-grid">
+          ${list.map((lv) => `
+            <div class="card">
+              <div class="card-row">
+                <b>${K.esc(lv.userName)} · ${K.esc(lv.kind)}</b>
+                <span class="pill ${lv.status === 'APPROVED' ? 'emerald' : (lv.status === 'REJECTED' ? 'rose' : 'amber')}">${K.esc(stLbl(lv.status))}</span>
+              </div>
+              <div class="muted-sm">${K.esc(K.fmtDateDisplay(lv.fromDate))} ➔ ${K.esc(K.fmtDateDisplay(lv.toDate))} (${lv.days} ${K.esc(K.L('ቀን', 'days'))})</div>
+              ${lv.reason ? `<div class="muted-sm">${K.esc(lv.reason)}</div>` : ''}
+              ${lv.status === 'PENDING' && (K.isOwner() || K.hasPerm('approve')) ? `
+                <div style="display:flex;gap:5px;">
+                  <button type="button" class="btn emerald sm" onclick="KoraAdmin.reviewLeave('${K.escJs(lv.id)}',true)">${K.esc(K.t('confirm'))}</button>
+                  <button type="button" class="btn danger sm" onclick="KoraAdmin.reviewLeave('${K.escJs(lv.id)}',false)">${K.esc(K.t('cancel'))}</button>
+                </div>` : ''}
+            </div>`).join('') || `<div class="card" style="text-align:center;color:var(--muted);">${K.esc(K.t('noData'))}</div>`}
+        </div>`;
+    } else if (hrSub === 'payroll' && canPay) {
+      const monthPrefix = K.todayEatIso().slice(0, 7);
+      body = `
+        <div class="card-row">
+          <button type="button" class="btn amber sm" onclick="KoraAdmin.openAdvanceModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.L('ቅድመ-ክፍያ (Advance)', 'Salary Advance'))}</span></button>
+          <span class="pill mono">${K.esc(monthPrefix)}</span>
+        </div>
+        <div class="cards-grid">
+          ${K.state.users.map((u) => {
+            const base = Number(u.salary || 0);
+            const adv = K.state.hr.advances.filter((a) => K.sameId(a.userId, u.id) && !a.settled).reduce((s, a) => s + Number(a.amount || 0), 0);
+            const comm = (K.state.commissions || []).filter((c) => !c.paid && c.agent.toLowerCase() === u.name.toLowerCase()).reduce((s, c) => s + Number(c.amount || 0), 0);
+            const net = K.round2(Math.max(0, base + comm - adv));
+            const paidThisMonth = K.state.hr.payrolls.some((p) => K.sameId(p.userId, u.id) && p.month === monthPrefix);
+            return `
+              <div class="card">
+                <div class="card-row"><b>${K.esc(u.name)}</b><span class="pill ${paidThisMonth ? 'emerald' : 'primary'}">${K.esc(paidThisMonth ? K.L('ተከፍሏል', 'Paid') : (roles[u.roleKey] || u.roleKey))}</span></div>
+                <div class="muted-sm${priv}">${K.esc(K.L('መደበኛ', 'Base'))}: ${K.fmtNum(base)} · ${K.esc(K.L('ኮሚሽን', 'Comm'))}: +${K.fmtNum(comm)} · ${K.esc(K.L('ቅድመ-ክፍያ', 'Adv'))}: -${K.fmtNum(adv)}</div>
+                <div class="card-row">
+                  <b class="mono${priv}" style="color:var(--teal);">${K.esc(K.L('የተጣራ', 'Net'))}: ${K.esc(K.fmtMoney(net))}</b>
+                  ${!paidThisMonth && net > 0 ? `<button type="button" class="btn emerald sm" onclick="KoraAdmin.payStaffSalary('${K.escJs(u.id)}',${net})">${K.esc(K.L('ደመወዝ ክፈል', 'Pay Salary'))}</button>` : ''}
+                </div>
+              </div>`;
+          }).join('')}
+        </div>`;
+    } else {
+      const list = K.state.users.filter((u) => !q || `${u.name} ${u.roleKey} ${u.branch}`.toLowerCase().includes(q));
+      body = `
+        <div class="card-row">
+          <div style="display:flex;gap:5px;">
+            ${K.isOwner() ? `<button type="button" class="btn teal sm" onclick="KoraAdmin.openUserModal(null)">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.t('mUsers'))}</span></button>` : ''}
+            <button type="button" class="btn primary sm" onclick="KoraAdmin.openChangePinModal()">${K.ico('key', 'ic-xs')}<span>${K.esc(K.t('mPin'))}</span></button>
+          </div>
+          <span class="pill">${list.length}</span>
+        </div>
+        <div class="cards-grid">
+          ${list.map((u) => `
+            <div class="card">
+              <div class="card-row"><b>${K.esc(u.name)}</b><span class="pill ${u.roleKey === 'owner' ? 'teal' : 'primary'}">${K.esc(roles[u.roleKey] || u.roleKey)}</span></div>
+              <div class="muted-sm">${K.esc(u.branch === 'all' ? K.t('allBranches') : u.branch)}${canPay && u.salary ? ` · <span class="mono${priv}">${K.esc(K.fmtMoney(u.salary))}</span>` : ''}</div>
+              ${K.isOwner() ? `
+                <div style="display:flex;gap:5px;">
+                  <button type="button" class="btn muted sm" onclick="KoraAdmin.openUserModal('${K.escJs(u.id)}')">${K.ico('edit', 'ic-xs')}<span>${K.esc(K.t('edit'))}</span></button>
+                  ${!K.sameId(u.id, K.state.activeUserId) && u.roleKey !== 'owner' ? `<button type="button" class="btn danger sm" onclick="KoraAdmin.delUser('${K.escJs(u.id)}')">${K.ico('trash', 'ic-xs')}</button>` : ''}
+                </div>` : ''}
+            </div>`).join('')}
+        </div>`;
+    }
+
+    root.innerHTML = `<div class="chip-row">${tabs.map(([k, lbl]) => `<button type="button" class="f-chip ${hrSub === k ? 'on' : ''}" onclick="KoraAdmin.setHrSub('${k}')">${K.esc(lbl)}</button>`).join('')}</div>${body}`;
+  }
+
+  function openScheduleModal() {
+    if (!K.isOwner()) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
+    K.ui?.openModal(K.L('አዲስ የሰራተኛ ስምሪት', 'Assign Staff Shift'), `
+      <div class="sub-card">
+        <label class="lbl">${K.esc(K.t('mUsers'))}</label>
+        <select id="scUser" class="sel sm">${K.state.users.map((u) => `<option value="${K.esc(u.id)}">${K.esc(u.name)}</option>`).join('')}</select>
+        <div class="grid-2">
+          <div><label class="lbl">${K.esc(K.t('mBranches'))}</label><select id="scBr" class="sel sm">${K.state.branches.map((b) => `<option value="${K.esc(b.name)}">${K.esc(b.name)}</option>`).join('')}</select></div>
+          <div><label class="lbl">${K.esc(K.L('ፈረቃ', 'Shift'))}</label><select id="scSlot" class="sel sm"><option>${K.esc(K.L('ሙሉ ቀን (2:00–11:00)', 'Full Day'))}</option><option>${K.esc(K.L('ጠዋት (2:00–6:30)', 'Morning'))}</option><option>${K.esc(K.L('ከሰዓት (6:30–11:30)', 'Afternoon'))}</option><option>${K.esc(K.L('ምሽት / ጥበቃ', 'Night'))}</option></select></div>
+        </div>
+        <input id="scDays" class="inp sm" value="${K.esc(K.L('ሰኞ – ቅዳሜ', 'Mon – Sat'))}" placeholder="${K.esc(K.L('ቀናት', 'Work Days'))}">
+        <input id="scNote" class="inp sm" placeholder="${K.esc(K.t('notePh'))}">
+      </div>`, `
+      <button type="button" class="btn muted" onclick="Kora.ui.closeModal()">${K.esc(K.t('cancel'))}</button>
+      <button type="button" class="btn teal" onclick="KoraAdmin.saveSchedule()">${K.esc(K.t('save'))}</button>`);
+  }
+
+  function saveSchedule() {
+    if (!K.isOwner()) return;
+    ensureHrState();
+    const uid = document.getElementById('scUser')?.value || '';
+    const u = K.state.users.find((x) => K.sameId(x.id, uid));
+    if (!u) return;
+    K.state.hr.schedules.unshift({
+      id: 'sch_' + Date.now(), userId: u.id, userName: u.name,
+      branch: document.getElementById('scBr')?.value || K.state.branches[0]?.name || '',
+      slot: document.getElementById('scSlot')?.value || '',
+      days: (document.getElementById('scDays')?.value || '').trim(),
+      note: (document.getElementById('scNote')?.value || '').trim()
+    });
+    K.logAudit('HR_SCHEDULE', u.name, document.getElementById('scSlot')?.value || '');
+    K.saveState(); K.ui?.closeModal(); K.ui?.renderView(); K.ui?.toast(K.t('savedOk'), 'ok');
+  }
+
+  function openLeaveModal() {
+    const today = K.todayEatIso();
+    K.ui?.openModal(K.L('የፍቃድ ጥያቄ', 'Leave Request'), `
+      <div class="sub-card">
+        <label class="lbl">${K.esc(K.L('የፍቃድ ዓይነት', 'Leave Type'))}</label>
+        <select id="lvKind" class="sel sm">
+          <option>${K.esc(K.L('የዓመት ፍቃድ', 'Annual Leave'))}</option>
+          <option>${K.esc(K.L('የሕመም ፍቃድ', 'Sick Leave'))}</option>
+          <option>${K.esc(K.L('አስቸኳይ / ቤተሰብ', 'Emergency Leave'))}</option>
+        </select>
+        <div class="grid-2">
+          <div><label class="lbl">${K.esc(K.L('ከቀን', 'From'))}</label><input id="lvFrom" type="date" class="inp sm" value="${today}"></div>
+          <div><label class="lbl">${K.esc(K.L('እስከ ቀን', 'To'))}</label><input id="lvTo" type="date" class="inp sm" value="${today}"></div>
+        </div>
+        <input id="lvRea" class="inp sm" placeholder="${K.esc(K.L('ምክንያት', 'Reason'))}">
+      </div>`, `
+      <button type="button" class="btn muted" onclick="Kora.ui.closeModal()">${K.esc(K.t('cancel'))}</button>
+      <button type="button" class="btn teal" onclick="KoraAdmin.saveLeave()">${K.esc(K.t('send'))}</button>`);
+  }
+
+  function saveLeave() {
+    ensureHrState();
+    const me = K.curUser();
+    const fromDate = document.getElementById('lvFrom')?.value || K.todayEatIso();
+    const toDate = document.getElementById('lvTo')?.value || fromDate;
+    const days = Math.max(1, Math.round((new Date(toDate) - new Date(fromDate)) / 86400000) + 1);
+    K.state.hr.leaves.unshift({
+      id: 'lv_' + Date.now(), userId: me.id, userName: me.name,
+      kind: document.getElementById('lvKind')?.value || '',
+      fromDate, toDate, days,
+      reason: (document.getElementById('lvRea')?.value || '').trim(),
+      status: K.isOwner() ? 'APPROVED' : 'PENDING', date: K.todayEatIso()
+    });
+    K.logAudit('HR_LEAVE_REQ', me.name, `${days}d`);
+    K.saveState(); K.ui?.closeModal(); K.ui?.renderView(); K.ui?.toast(K.t('savedOk'), 'ok');
+  }
+
+  function reviewLeave(id, approve) {
+    if (!K.isOwner() && !K.hasPerm('approve')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
+    ensureHrState();
+    const lv = K.state.hr.leaves.find((x) => K.sameId(x.id, id));
+    if (!lv) return;
+    lv.status = approve ? 'APPROVED' : 'REJECTED';
+    K.logAudit(approve ? 'HR_LEAVE_OK' : 'HR_LEAVE_NO', lv.userName, `${lv.days}d`);
+    K.saveState(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
+  }
+
+  function openAdvanceModal() {
+    if (!K.hasPerm('banks')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
+    K.ui?.openModal(K.L('የደመወዝ ቅድመ-ክፍያ', 'Salary Advance'), `
+      <div class="sub-card">
+        <select id="advUser" class="sel sm">${K.state.users.map((u) => `<option value="${K.esc(u.id)}">${K.esc(u.name)}</option>`).join('')}</select>
+        <div class="grid-2">
+          <input id="advAmt" type="number" min="1" step="any" class="inp sm mono" placeholder="${K.esc(K.L('መጠን', 'Amount'))}">
+          <select id="advBank" class="sel sm">${K.state.banks.map((b) => `<option value="${K.esc(b.name)}">${K.esc(b.name)}</option>`).join('')}</select>
+        </div>
+      </div>`, `
+      <button type="button" class="btn muted" onclick="Kora.ui.closeModal()">${K.esc(K.t('cancel'))}</button>
+      <button type="button" class="btn amber" onclick="KoraAdmin.saveAdvance()">${K.esc(K.t('save'))}</button>`);
+  }
+
+  function saveAdvance() {
+    if (!K.hasPerm('banks')) return;
+    ensureHrState();
+    const uid = document.getElementById('advUser')?.value || '';
+    const u = K.state.users.find((x) => K.sameId(x.id, uid));
+    const amount = K.round2(Math.max(0, Number(document.getElementById('advAmt')?.value || 0)));
+    const bank = document.getElementById('advBank')?.value || K.state.banks[0]?.name || '';
+    if (!u || amount <= 0) return;
+    const today = K.todayEatIso();
+    K.state.hr.advances.unshift({ id: 'adv_' + Date.now(), userId: u.id, userName: u.name, amount, bank, settled: false, date: today });
+    K.state.expensesLedger.push({
+      id: 'ex_' + Date.now(), title: `${K.L('ቅድመ-ክፍያ', 'Advance')}: ${u.name}`,
+      amount, bank, branch: u.branch === 'all' ? (K.state.branches[0]?.name || '') : u.branch, date: today, createdTs: Date.now()
+    });
+    K.logAudit('HR_ADVANCE', u.name, K.fmtMoney(amount));
+    K.saveState(); K.ui?.closeModal(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
+  }
+
+  function payStaffSalary(userId, netAmt) {
+    if (!K.hasPerm('banks')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
+    ensureHrState();
+    const u = K.state.users.find((x) => K.sameId(x.id, userId));
+    const amt = K.round2(Math.max(0, Number(netAmt || 0)));
+    if (!u || amt <= 0) return;
+    const month = K.todayEatIso().slice(0, 7);
+    if (K.state.hr.payrolls.some((p) => K.sameId(p.userId, u.id) && p.month === month)) return;
+    const bank = K.state.banks[0]?.name || '';
+    const today = K.todayEatIso();
+
+    K.ui?.verifyPin(true, () => {
+      K.state.hr.advances.forEach((a) => { if (K.sameId(a.userId, u.id) && !a.settled) a.settled = true; });
+      (K.state.commissions || []).forEach((c) => { if (!c.paid && c.agent.toLowerCase() === u.name.toLowerCase()) c.paid = true; });
+      K.state.hr.payrolls.unshift({ id: 'pay_' + Date.now(), userId: u.id, userName: u.name, month, amount: amt, bank, date: today });
+      K.state.expensesLedger.push({
+        id: 'ex_' + Date.now(), title: `${K.L('ደመወዝ', 'Salary')} (${month}): ${u.name}`,
+        amount: amt, bank, branch: u.branch === 'all' ? (K.state.branches[0]?.name || '') : u.branch, date: today, createdTs: Date.now()
+      });
+      K.logAudit('HR_PAYROLL', u.name, `${month} · ${K.fmtMoney(amt)}`);
+      K.saveState(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
+    });
   }
 
   function openUserModal(editId) {
-    if (!K.isOwner()) return;
+    if (!K.isOwner()) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     const u = editId ? K.state.users.find((x) => K.sameId(x.id, editId)) : null;
     const roles = K.t('roles');
     K.ui?.openModal(u ? K.t('edit') : K.t('mUsers'), `
@@ -606,18 +951,22 @@
           <select id="uR" class="sel sm">${Object.entries(roles).map(([k, lbl]) => `<option value="${k}" ${(u?.roleKey || 'warehouse') === k ? 'selected' : ''}>${K.esc(lbl)}</option>`).join('')}</select>
           <select id="uB" class="sel sm"><option value="all">${K.esc(K.t('allBranches'))}</option>${K.state.branches.map((b) => `<option value="${K.esc(b.name)}" ${u?.branch === b.name ? 'selected' : ''}>${K.esc(b.name)}</option>`).join('')}</select>
         </div>
-        <label class="lbl">${K.esc(K.t('gatePin'))} (4–6 ${K.esc(K.L('አሃዝ', 'digits'))})</label>
-        <input id="uPin" type="tel" inputmode="numeric" maxlength="6" class="inp sm mono" value="${K.esc(u?.pin || '')}" placeholder="1234">
+        <div class="grid-2">
+          <div><label class="lbl">${K.esc(K.t('gatePin'))} (4–6)</label><input id="uPin" type="tel" inputmode="numeric" maxlength="6" class="inp sm mono" value="${K.esc(u?.pin || '')}" placeholder="1234"></div>
+          <div><label class="lbl">${K.esc(K.L('ወርሃዊ ደመወዝ', 'Monthly Salary'))}</label><input id="uSal" type="number" min="0" class="inp sm mono" value="${u?.salary || 0}"></div>
+        </div>
       </div>`, `
       <button type="button" class="btn muted" onclick="Kora.ui.closeModal()">${K.esc(K.t('cancel'))}</button>
       <button type="button" class="btn teal" onclick="KoraAdmin.saveUser('${K.escJs(editId || '')}')">${K.esc(K.t('save'))}</button>`);
   }
 
   function saveUser(editId) {
+    if (!K.isOwner()) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     const name = (document.getElementById('uN')?.value || '').trim();
     const roleKey = document.getElementById('uR')?.value || 'warehouse';
     const branch = document.getElementById('uB')?.value || 'all';
     const pin = (document.getElementById('uPin')?.value || '').trim();
+    const salary = K.round2(Math.max(0, Number(document.getElementById('uSal')?.value || 0)));
     if (!name || !/^\d{4,6}$/.test(pin)) { K.ui?.toast(K.L('ስም እና 4-6 አሃዝ ፒን ያስገቡ', 'Enter name and 4-6 digit PIN'), 'err'); return; }
     const dupPin = K.state.users.find((x) => !K.sameId(x.id, editId) && x.pin === pin);
     if (dupPin) { K.ui?.toast(K.L('ይህ ፒን በሌላ ሰራተኛ ተይዟል', 'PIN already in use'), 'err'); return; }
@@ -631,9 +980,9 @@
     };
     if (editId) {
       const u = K.state.users.find((x) => K.sameId(x.id, editId));
-      if (u) Object.assign(u, { name, roleKey, branch, pin, perms: presets[roleKey] || presets.warehouse });
+      if (u) Object.assign(u, { name, roleKey, branch, pin, salary, perms: presets[roleKey] || presets.warehouse });
     } else {
-      K.state.users.push({ id: 'u_' + Date.now(), name, roleKey, branch, pin, perms: presets[roleKey] || presets.warehouse });
+      K.state.users.push({ id: 'u_' + Date.now(), name, roleKey, branch, pin, salary, perms: presets[roleKey] || presets.warehouse });
     }
     K.logAudit('USER_SAVE', name, roleKey);
     K.saveState(); K.ui?.closeModal(); K.ui?.renderView(); K.ui?.toast(K.t('savedOk'), 'ok');
@@ -689,6 +1038,7 @@
   }
 
   function openChannelModal(editId) {
+    if (!K.isOwner() && !K.hasPerm('banks')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     const c = editId ? K.state.channels.find((x) => K.sameId(x.id, editId)) : null;
     const plats = ['Telegram', 'WhatsApp', 'Email', 'SMS', 'Webhook'];
     K.ui?.openModal(c ? K.t('edit') : K.t('mChannels'), `
@@ -696,7 +1046,7 @@
         <input id="chL" class="inp sm" value="${K.esc(c?.label || '')}" placeholder="${K.esc(K.L('የቻናል ስም', 'Channel Label'))}">
         <div class="grid-2">
           <select id="chP" class="sel sm">${plats.map((p, i) => `<option value="${i}" ${(c?.platformIdx ?? 0) === i ? 'selected' : ''}>${p}</option>`).join('')}</select>
-          <select id="chT" class="sel sm"><option value="QTY_ONLY" ${c?.tier === 'QTY_ONLY' ? 'selected' : ''}>QTY_ONLY</option><option value="FULL_FINANCE" ${c?.tier === 'FULL_FINANCE' ? 'selected' : ''}>FULL_FINANCE</option></select>
+          <select id="chT" class="sel sm"><option value="QTY_ONLY" ${c?.tier === 'QTY_ONLY' ? 'selected' : ''}>${K.esc(K.L('ብዛት ብቻ', 'Qty Only'))}</option><option value="FULL_FINANCE" ${c?.tier === 'FULL_FINANCE' ? 'selected' : ''}>${K.esc(K.L('ሙሉ ፋይናንስ', 'Full Finance'))}</option></select>
         </div>
         <input id="chA" class="inp sm mono" value="${K.esc(c?.target || '')}" placeholder="Chat ID / Phone / Email / URL">
       </div>`, `
@@ -705,6 +1055,7 @@
   }
 
   function saveChannel(editId) {
+    if (!K.isOwner() && !K.hasPerm('banks')) return;
     const label = (document.getElementById('chL')?.value || '').trim();
     if (!label) return;
     const data = { label, platformIdx: Number(document.getElementById('chP')?.value || 0), tier: document.getElementById('chT')?.value || 'QTY_ONLY', target: (document.getElementById('chA')?.value || '').trim(), active: true };
@@ -714,7 +1065,9 @@
   }
 
   function renderApprovalsPage(root) {
+    ensureHrState();
     const list = K.state.pendingApprovals || [];
+    const pendLeaves = (K.state.hr.leaves || []).filter((l) => l.status === 'PENDING');
     root.innerHTML = `
       <div class="cards-grid">
         ${list.map((a) => `
@@ -725,7 +1078,17 @@
               <button type="button" class="btn emerald sm" onclick="KoraAdmin.reviewApproval('${K.escJs(a.id)}',true)">${K.esc(K.t('confirm'))}</button>
               <button type="button" class="btn danger sm" onclick="KoraAdmin.reviewApproval('${K.escJs(a.id)}',false)">${K.esc(K.t('cancel'))}</button>
             </div>
-          </div>`).join('') || `<div class="card" style="text-align:center;color:var(--emerald);padding:20px;">${K.esc(K.t('noNotifs'))}</div>`}
+          </div>`).join('')}
+        ${pendLeaves.map((lv) => `
+          <div class="card" style="border-color:var(--amber);">
+            <div class="card-row"><b>${K.esc(lv.userName)} · ${K.esc(lv.kind)}</b><span class="pill amber">${lv.days} ${K.esc(K.L('ቀን', 'd'))}</span></div>
+            <div class="muted-sm">${K.esc(K.fmtDateDisplay(lv.fromDate))} ➔ ${K.esc(K.fmtDateDisplay(lv.toDate))}${lv.reason ? ` · ${K.esc(lv.reason)}` : ''}</div>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="btn emerald sm" onclick="KoraAdmin.reviewLeave('${K.escJs(lv.id)}',true)">${K.esc(K.t('confirm'))}</button>
+              <button type="button" class="btn danger sm" onclick="KoraAdmin.reviewLeave('${K.escJs(lv.id)}',false)">${K.esc(K.t('cancel'))}</button>
+            </div>
+          </div>`).join('')}
+        ${!list.length && !pendLeaves.length ? `<div class="card" style="text-align:center;color:var(--emerald);padding:20px;">${K.esc(K.t('noNotifs'))}</div>` : ''}
       </div>`;
   }
 
@@ -737,7 +1100,7 @@
       const it = K.state.inventory.find((x) => K.sameId(x.id, a.itemId));
       if (it) {
         const resQ = K.getReservedQty(it.id, a.branch);
-        if (Number(a.counted) < resQ) { K.ui?.toast(`${K.t('errStock')} (🔒${K.fmtNum(resQ)})`, 'err'); return; }
+        if (Number(a.counted) < resQ) { K.ui?.toast(`${K.t('errStock')} (${K.L('የተያዘ', 'Res')}:${K.fmtNum(resQ)})`, 'err'); return; }
         if (!it.branchStock) it.branchStock = {};
         const cur = K.getItemStock(it, a.branch);
         const diff = K.round4(Number(a.counted) - cur);
@@ -760,22 +1123,30 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 5. Market (Available Stock Aware, Add/Delete Ads, Fixed Telegram/WhatsApp)
+  // 5. Market 2.0 (Tiered Bulk Pricing, Cart/RFQ -> Proforma, Safe Links)
   // ---------------------------------------------------------------------------
   function renderMarketPage(root, q) {
     const autoAds = K.state.inventory.map((it) => {
       const avail = K.getAvailableStock(it, 'all');
+      const baseP = Number(it.sellPrice || 0);
       return {
-        id: 'inv_' + it.id, isCustom: false, title: it.name, category: it.category || '-',
-        price: Number(it.sellPrice || 0), unit: K.getUnitLabel(it), stock: avail,
-        seller: K.getOrgName(), phone: '', telegram: '', photoRef: ''
+        id: 'inv_' + it.id, itemId: it.id, isCustom: false, title: it.name, category: it.category || '-',
+        price: baseP, bulkMin: 10, bulkPrice: baseP > 0 ? K.round2(baseP * 0.95) : 0,
+        unit: K.getUnitLabel(it), stock: avail, seller: K.getOrgName(), phone: '', telegram: '', photoRef: ''
       };
     });
     const all = [...(K.state.marketAds || []).map((a) => ({ ...a, isCustom: true })), ...autoAds]
       .filter((a) => !q || `${a.title} ${a.category} ${a.seller}`.toLowerCase().includes(q));
+    const cartCnt = marketCart.reduce((s, x) => s + Number(x.qty || 0), 0);
 
     root.innerHTML = `
-      <div class="card-row"><button type="button" class="btn teal sm" onclick="KoraAdmin.openAdModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.L('አዲስ ማስታወቂያ', 'Post Ad'))}</span></button><span class="pill">${all.length}</span></div>
+      <div class="card-row">
+        <div style="display:flex;gap:5px;flex-wrap:wrap;">
+          <button type="button" class="btn teal sm" onclick="KoraAdmin.openAdModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.L('አዲስ ማስታወቂያ', 'Post Ad'))}</span></button>
+          <button type="button" class="btn primary sm" onclick="KoraAdmin.openMarketCart()">${K.ico('market', 'ic-xs')}<span>${K.esc(K.L('ቅርጫት / ፕሮፎርማ', 'Cart / RFQ'))}${cartCnt ? ` (${K.fmtNum(cartCnt)})` : ''}</span></button>
+        </div>
+        <span class="pill">${all.length}</span>
+      </div>
       <div class="cards-grid">
         ${all.map((a) => {
           const img = K.getAttachment(a.photoRef);
@@ -784,13 +1155,79 @@
               ${img ? `<img src="${img}" style="width:100%;height:120px;object-fit:cover;border-radius:8px;">` : ''}
               <div class="card-row"><b>${K.esc(a.title)}</b><span class="pill ${a.stock > 0 ? 'emerald' : 'rose'}">${a.stock > 0 ? K.fmtNum(a.stock) : '0'}</span></div>
               <div class="card-row"><b class="mono" style="color:var(--teal);">${K.esc(K.fmtMoney(a.price))} / ${K.esc(a.unit)}</b><span class="muted-sm">${K.esc(a.category)}</span></div>
+              ${a.bulkPrice > 0 && a.bulkMin > 1 ? `<div class="muted-sm" style="color:var(--emerald);">${K.esc(K.L(`የጅምላ ዋጋ (${a.bulkMin}+): ${K.fmtMoney(a.bulkPrice)}`, `Bulk (${a.bulkMin}+): ${K.fmtMoney(a.bulkPrice)}`))}</div>` : ''}
               <div style="display:flex;gap:5px;">
+                <button type="button" class="btn primary sm" onclick="KoraAdmin.addToMarketCart('${K.escJs(a.id)}')">+ ${K.esc(K.L('ቅርጫት', 'Cart'))}</button>
                 <button type="button" class="btn teal sm" style="flex:1;" onclick="KoraAdmin.shareAdOrder('${K.escJs(a.id)}')">${K.ico('send', 'ic-xs')}<span>${K.esc(K.L('ትዕዛዝ ላክ', 'Order'))}</span></button>
-                ${a.isCustom ? `<button type="button" class="btn danger sm" onclick="KoraAdmin.delAd('${K.escJs(a.id)}')">${K.ico('trash', 'ic-xs')}</button>` : ''}
+                ${a.isCustom && K.isOwner() ? `<button type="button" class="btn danger sm" onclick="KoraAdmin.delAd('${K.escJs(a.id)}')">${K.ico('trash', 'ic-xs')}</button>` : ''}
               </div>
             </div>`;
         }).join('')}
       </div>`;
+  }
+
+  function addToMarketCart(adId) {
+    const custom = (K.state.marketAds || []).find((a) => K.sameId(a.id, adId));
+    const inv = adId.startsWith('inv_') ? K.state.inventory.find((i) => K.sameId(i.id, adId.slice(4))) : null;
+    const title = custom?.title || inv?.name || '';
+    if (!title) return;
+    const basePrice = Number(custom?.price ?? inv?.sellPrice ?? 0);
+    const bulkMin = Number(custom?.bulkMin || 10);
+    const bulkPrice = Number(custom?.bulkPrice || (basePrice > 0 ? K.round2(basePrice * 0.95) : 0));
+    const unit = custom?.unit || (inv ? K.getUnitLabel(inv) : K.t('units')[0]);
+    const ex = marketCart.find((x) => x.id === adId);
+    if (ex) ex.qty += 1;
+    else marketCart.push({ id: adId, itemId: inv ? inv.id : '', title, basePrice, bulkMin, bulkPrice, qty: 1, unit });
+    K.vib(14); K.ui?.renderView();
+    K.ui?.toast(`${title} +1`, 'ok');
+  }
+
+  function openMarketCart() {
+    const linePrice = (x) => (x.bulkPrice > 0 && x.qty >= x.bulkMin) ? x.bulkPrice : x.basePrice;
+    const grand = K.round2(marketCart.reduce((s, x) => s + Number(x.qty || 0) * linePrice(x), 0));
+    K.ui?.openModal(K.L('የገበያ ቅርጫት እና የዋጋ ጥያቄ (ፕሮፎርማ)', 'Market Cart & RFQ'), `
+      <div class="sub-card">
+        ${marketCart.map((x, idx) => `
+          <div class="card-row" style="padding:5px 0;border-bottom:1px dashed var(--border);">
+            <div style="min-width:0;flex:1;">
+              <b>${K.esc(x.title)}</b>
+              <div class="muted-sm mono">${K.esc(K.fmtMoney(linePrice(x)))} × ${x.qty} ${x.bulkPrice > 0 && x.qty >= x.bulkMin ? `<span style="color:var(--emerald);">(${K.esc(K.L('ጅምላ', 'Bulk'))})</span>` : ''}</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:4px;">
+              <input type="number" min="1" class="inp sm mono" style="width:62px;" value="${x.qty}" onchange="KoraAdmin.setCartQty(${idx},this.value)">
+              <button type="button" class="icon-btn sm" style="color:var(--rose);" onclick="KoraAdmin.remCartItem(${idx})">${K.ico('close', 'ic-xs')}</button>
+            </div>
+          </div>`).join('') || `<div style="text-align:center;color:var(--muted);padding:16px;">${K.esc(K.t('noData'))}</div>`}
+        ${marketCart.length ? `<div class="card-row" style="padding-top:6px;"><b>${K.esc(K.L('ጠቅላላ', 'Total'))}</b><b class="mono" style="color:var(--teal);">${K.esc(K.fmtMoney(grand))}</b></div>` : ''}
+      </div>`, `
+      <button type="button" class="btn muted" onclick="Kora.ui.closeModal()">${K.esc(K.t('close'))}</button>
+      ${marketCart.length ? `<button type="button" class="btn teal" onclick="KoraAdmin.cartToProforma()">➔ ${K.esc(K.L('ወደ ፕሮፎርማ ቀይር', 'Create Proforma'))}</button>` : `<button type="button" class="btn teal" disabled>${K.esc(K.t('confirm'))}</button>`}`);
+  }
+
+  function cartToProforma() {
+    if (!marketCart.length) return;
+    const linePrice = (x) => (x.bulkPrice > 0 && x.qty >= x.bulkMin) ? x.bulkPrice : x.basePrice;
+    const br = K.state.branchScope !== 'all' ? K.state.branchScope : (K.state.branches[0]?.name || '');
+    const qtnNo = K.nextDocSeq('QTN');
+    const lines = marketCart.map((x) => {
+      const p = linePrice(x);
+      return {
+        itemId: x.itemId || (K.state.inventory[0]?.id || ''), itemName: x.title, branch: br,
+        qty: Number(x.qty || 1), unitFactor: 1, unitLabel: x.unit, price: p, total: K.round2(Number(x.qty || 1) * p)
+      };
+    });
+    const grand = K.round2(lines.reduce((s, l) => s + l.total, 0));
+    K.state.quotations.unshift({
+      id: 'qtn_' + Date.now(), qtnNo, customer: K.L('የገበያ ደንበኛ', 'Market Buyer'),
+      note: K.L('ከኮራ ገበያ ቅርጫት የተፈጠረ', 'Created from Kora Market Cart'),
+      lines, subtotal: grand, vatAmt: 0, grandTotal: grand,
+      converted: false, date: K.todayEatIso(), by: K.curUser().name
+    });
+    marketCart = [];
+    K.logAudit('MARKET_RFQ', qtnNo, K.fmtMoney(grand));
+    K.saveState(); K.ui?.closeModal(); K.ui?.renderView();
+    K.ui?.toast(`${qtnNo} — ${K.t('savedOk')}`, 'ok');
+    global.KoraTrade?.openProformaCenter?.();
   }
 
   function openAdModal() {
@@ -801,6 +1238,10 @@
         <div class="grid-2">
           <input id="adP" type="number" min="0" class="inp sm mono" placeholder="${K.esc(K.t('unitPrice'))}">
           <input id="adS" type="number" min="1" class="inp sm mono" value="10" placeholder="${K.esc(K.t('qty'))}">
+        </div>
+        <div class="grid-2">
+          <input id="adBM" type="number" min="2" class="inp sm mono" placeholder="${K.esc(K.L('ዝቅተኛ ጅምላ ብዛት', 'Bulk Min Qty'))}">
+          <input id="adBP" type="number" min="0" class="inp sm mono" placeholder="${K.esc(K.L('የጅምላ ዋጋ', 'Bulk Price'))}">
         </div>
         <div class="grid-2">
           <input id="adPh" type="tel" class="inp sm mono" placeholder="09...">
@@ -818,6 +1259,8 @@
     K.state.marketAds.unshift({
       id: 'ad_' + Date.now(), title, category: K.L('ገበያ', 'Market'),
       price: Math.max(0, Number(document.getElementById('adP')?.value || 0)),
+      bulkMin: Math.max(0, Number(document.getElementById('adBM')?.value || 0)),
+      bulkPrice: Math.max(0, Number(document.getElementById('adBP')?.value || 0)),
       stock: Math.max(0, Number(document.getElementById('adS')?.value || 1)),
       unit: K.t('units')[0], seller: K.getOrgName(),
       phone: (document.getElementById('adPh')?.value || '').trim(),
@@ -837,11 +1280,11 @@
     const phone = normalizeEthPhone(custom?.phone || '');
     const tg = normalizeTgHandle(custom?.telegram || '');
 
-    if (phone) { window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`, '_blank'); return; }
+    if (phone) { window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer'); return; }
     if (tg) {
       navigator.clipboard?.writeText(msg).catch(() => {});
       K.ui?.toast(K.L('መልዕክቱ ኮፒ ተደርጓል — ቴሌግራም ላይ ይለጥፉ', 'Message copied — paste in Telegram'), 'ok');
-      window.open(`https://t.me/${encodeURIComponent(tg)}`, '_blank');
+      window.open(`https://t.me/${encodeURIComponent(tg)}`, '_blank', 'noopener,noreferrer');
       return;
     }
     if (navigator.share) { navigator.share({ text: msg }).catch(() => {}); return; }
@@ -868,7 +1311,6 @@
             </div>`).join('') || `<div class="card" style="text-align:center;color:var(--muted);">${K.esc(K.t('noData'))}</div>`}
         </div>`;
     } else if (erpSub === 'pad') {
-      // Branch-isolated Pad Gap detection (NO 120-doc ceiling!)
       const br = K.state.branchScope;
       const byBr = {};
       (K.state.warehouseLedger || []).forEach((r) => {
@@ -1077,8 +1519,8 @@
         <div class="card">
           <div class="card-row"><b>${K.esc(K.L('የሰራተኛ GPS ቼክ-ኢን', 'GPS Geofence Check-In'))}</b><span class="pill">${K.state.geoRadiusM || 250}m</span></div>
           <div style="display:flex;gap:6px;">
-            <button type="button" class="btn emerald sm" onclick="KoraAdmin.doGeoCheck('IN','${K.escJs(br)}')">${K.esc(K.L('ገባ (Check-In)', 'Check-In'))}</button>
-            <button type="button" class="btn danger sm" onclick="KoraAdmin.doGeoCheck('OUT','${K.escJs(br)}')">${K.esc(K.L('ወጣ (Check-Out)', 'Check-Out'))}</button>
+            <button type="button" class="btn emerald sm" onclick="KoraAdmin.doGeoCheck('IN','${K.escJs(br)}')">${K.esc(K.L('ገባ', 'Check-In'))}</button>
+            <button type="button" class="btn danger sm" onclick="KoraAdmin.doGeoCheck('OUT','${K.escJs(br)}')">${K.esc(K.L('ወጣ', 'Check-Out'))}</button>
           </div>
         </div>
         <div class="cards-grid">
@@ -1113,7 +1555,6 @@
   function drawPhotoDotCanvas() {
     const cv = document.getElementById('koraPdCanvas');
     if (!cv || !pdImg) return;
-    // Cap max canvas dimension at 1400px (prevents 12MP mobile crash!)
     const scale = Math.min(pdZoom, 1400 / Math.max(pdImg.width, pdImg.height));
     cv.width = Math.max(100, Math.round(pdImg.width * scale));
     cv.height = Math.max(100, Math.round(pdImg.height * scale));
@@ -1127,7 +1568,6 @@
       ctx.fillStyle = '#042f2e'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(String(idx + 1), x, y);
     });
-    // Distinguish drag/pan from clean tap!
     let px = 0, py = 0;
     cv.onpointerdown = (e) => { px = e.clientX; py = e.clientY; };
     cv.onpointerup = (e) => {
@@ -1158,7 +1598,7 @@
     for (let i = 0; i < bytes.length; i += 80) {
       const chunk = bytes.slice(i, i + 80);
       await (btChar.writeValueWithoutResponse ? btChar.writeValueWithoutResponse(chunk) : btChar.writeValue(chunk));
-      await new Promise((r) => setTimeout(r, 25)); // Inter-chunk delay prevents garbled lines!
+      await new Promise((r) => setTimeout(r, 25));
     }
     K.ui?.toast(K.t('savedOk'), 'ok');
   }
@@ -1204,8 +1644,8 @@
     K.saveState(); K.ui?.closeModal(); K.ui?.renderView(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
 
-  // Properly deducts paid commission via expensesLedger so bank balance stays 100% reconciled!
   function payCommission(id) {
+    if (!K.hasPerm('banks')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     const c = (K.state.commissions || []).find((x) => K.sameId(x.id, id));
     if (!c || c.paid) return;
     const bank = K.state.banks[0]?.name || '';
@@ -1213,20 +1653,21 @@
     c.paid = true;
     K.state.expensesLedger.push({
       id: 'ex_' + Date.now(), title: `${K.L('ኮሚሽን', 'Commission')}: ${c.agent} (${c.ref})`,
-      amount: c.amount, bank, branch: br, date: K.todayEatIso()
+      amount: c.amount, bank, branch: br, date: K.todayEatIso(), createdTs: Date.now()
     });
     K.logAudit('COMMISSION_PAID', c.agent, K.fmtMoney(c.amount));
     K.saveState(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
 
   // ---------------------------------------------------------------------------
-  // 8. Backup / Restore & System Settings
+  // 8. Safe Backup / Restore, System Settings & No-Code Form Field Builder
   // ---------------------------------------------------------------------------
   function renderBackupPage(root) {
     root.innerHTML = `
       <div class="card">
         <b>${K.esc(K.t('mBackup'))}</b>
-        <div class="muted-sm">${K.esc(K.L('ሙሉውን የድርጅት ዳታ በJSON ፋይል ያውርዱ ወይም ይመልሱ።', 'Download or restore a full JSON backup of your workspace.'))}</div>
+        <div class="muted-sm">${K.esc(K.L('ሙሉውን የድርጅት ዳታ በJSON ፋይል ያውርዱ ወይም ይመልሱ። ለደህንነት ሲባል የባለቤት ፒን ማረጋገጫ ያስፈልጋል።', 'Download or restore a full JSON backup. Owner PIN is required for security.'))}</div>
+        <label class="chk-row"><input id="bkIncPin" type="checkbox"><span>${K.esc(K.L('የሰራተኞችን ፒን ኮድ አካትት (ለግል ቅጂ ብቻ)', 'Include staff PINs (private backup only)'))}</span></label>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
           <button type="button" class="btn teal" onclick="KoraAdmin.exportBackup()">${K.ico('download', 'ic-sm')}<span>${K.esc(K.L('ባክአፕ አውርድ (.json)', 'Download Backup'))}</span></button>
           <label class="btn primary">${K.ico('db', 'ic-sm')}<span>${K.esc(K.L('ባክአፕ መልስ (.json)', 'Restore Backup'))}</span><input type="file" accept=".json,application/json" style="display:none;" onchange="KoraAdmin.importBackup(this)"></label>
@@ -1235,36 +1676,60 @@
   }
 
   function exportBackup() {
-    const blob = new Blob([JSON.stringify(K.state, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = `KoraStock_Backup_${K.todayEatIso()}.json`;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 2500);
-    K.ui?.toast(K.t('savedOk'), 'ok');
+    if (!K.isOwner()) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
+    const includePins = Boolean(document.getElementById('bkIncPin')?.checked);
+    K.ui?.verifyPin(true, () => {
+      const snap = JSON.parse(JSON.stringify(K.state));
+      if (!includePins && Array.isArray(snap.users)) {
+        snap.users = snap.users.map((u) => ({ ...u, pin: '' }));
+      }
+      const blob = new Blob([JSON.stringify(snap, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `KoraStock_Backup_${K.todayEatIso()}.json`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2500);
+      K.logAudit('BACKUP_EXPORT', includePins ? 'WITH_PINS' : 'REDACTED', '');
+      K.ui?.toast(K.t('savedOk'), 'ok');
+    });
   }
 
   function importBackup(inp) {
+    if (!K.isOwner()) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
     const f = inp?.files?.[0];
     if (inp) inp.value = '';
     if (!f) return;
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const parsed = JSON.parse(String(reader.result || '{}'));
+        const raw = JSON.parse(String(reader.result || '{}'));
+        const parsed = sanitizeJsonObj(raw);
         if (!parsed || !Array.isArray(parsed.inventory) || !Array.isArray(parsed.branches)) {
           K.ui?.toast(K.L('የተበላሸ ወይም የተሳሳተ የባክአፕ ፋይል', 'Invalid backup file format'), 'err');
           return;
         }
-        // Clean full replacement preserving current login session!
-        const def = K.createDefaultState();
-        const curUid = K.state.activeUserId;
-        const fresh = { ...def, ...parsed, loggedIn: true };
-        if (fresh.users.some((u) => K.sameId(u.id, curUid))) fresh.activeUserId = curUid;
-        K.state = fresh;
-        K.saveState();
-        K.ui?.renderAll();
-        K.ui?.toast(K.t('savedOk'), 'ok');
+        K.ui?.verifyPin(true, () => {
+          const def = K.createDefaultState();
+          const curUid = K.state.activeUserId;
+          const prevUsers = K.state.users || [];
+          const fresh = { ...def, ...parsed, loggedIn: true };
+          // Preserve existing PINs if backup was exported with redacted PINs
+          if (Array.isArray(fresh.users)) {
+            fresh.users = fresh.users.map((u) => {
+              if (!u.pin) {
+                const match = prevUsers.find((p) => K.sameId(p.id, u.id) || p.name === u.name);
+                if (match?.pin) return { ...u, pin: match.pin };
+              }
+              return u;
+            });
+          }
+          if (fresh.users.some((u) => K.sameId(u.id, curUid))) fresh.activeUserId = curUid;
+          K.state = fresh;
+          K.logAudit('BACKUP_RESTORE', f.name || 'backup.json', '');
+          K.saveState();
+          K.ui?.renderAll();
+          K.ui?.toast(K.t('savedOk'), 'ok');
+        });
       } catch {
         K.ui?.toast(K.L('ፋይሉን ማንበብ አልተቻለም', 'Failed to parse JSON'), 'err');
       }
@@ -1277,31 +1742,47 @@
     const mods = [
       ['vat', K.L('VAT (ተ.እ.ታ) አስላ', 'Enable VAT')],
       ['expiry', K.L('የማብቂያ ቀን ክትትል', 'Expiry Tracking')],
-      ['crossDock', K.L('ቀጥታ አቅርቦት (Cross-Dock)', 'Direct Delivery')],
+      ['crossDock', K.L('ቀጥታ አቅርቦት', 'Direct Delivery')],
       ['counter', K.L('የቆጠራ ሞጁል', 'Tally Counter Module')],
       ['modDispatch', K.L('የማጓጓዣ ሞጁል', 'Dispatch Module')],
       ['modTransfer', K.L('የቅርንጫፍ ዝውውር', 'Branch Transfers')],
-      ['modGatePass', K.L('የመውጫ ፈቃድ (Gate Pass)', 'Gate Pass')],
-      ['modShift', K.L('የገንዘብ ፈረቃ (Shifts)', 'Cashier Shifts')],
+      ['modGatePass', K.L('የመውጫ ፈቃድ', 'Gate Pass')],
+      ['modShift', K.L('የገንዘብ ፈረቃ', 'Cashier Shifts')],
       ['modSupplierForm', K.L('የአቅራቢ ገቢ ፊርማ ቅጽ', 'Supplier Receipt Form')],
       ['autoDimSym', K.L('ራስ-ሰር መጠን ምልክት (x➔×, r➔Ø)', 'Auto Dimension Symbols')]
     ];
 
     root.innerHTML = `
       <div class="card">
-        <b>${K.esc(K.L('የድርጅት መረጃ', 'Organization Profile'))}</b>
+        <b>${K.esc(K.L('የድርጅት መረጃ እና ገጽታ', 'Organization & Appearance'))}</b>
         <div class="grid-2">
           <input id="stAmN" class="inp sm" value="${K.esc(K.state.org.amName)}" placeholder="ስም (አማርኛ)">
           <input id="stEnN" class="inp sm" value="${K.esc(K.state.org.enName)}" placeholder="Name (English)">
         </div>
-        <div class="grid-2">
+        <div class="grid-3">
           <div><label class="lbl">${K.esc(K.L('የቀን አቆጣጠር', 'Calendar'))}</label>
-            <select class="sel sm" onchange="Kora.state.cfg.calendar=this.value;Kora.saveState();Kora.ui.renderAll();">
+            <select class="sel sm" onchange="KoraAdmin.setCalendarMode(this.value)">
               <option value="ET" ${c.calendar === 'ET' ? 'selected' : ''}>${K.esc(K.t('calEt'))}</option>
               <option value="GR" ${c.calendar !== 'ET' ? 'selected' : ''}>${K.esc(K.t('calGr'))}</option>
             </select>
           </div>
+          <div><label class="lbl">${K.esc(K.L('ገጽታ', 'Theme'))}</label>
+            <select class="sel sm" onchange="Kora.ui.setTheme(this.value)">
+              <option value="dark" ${K.state.theme === 'dark' ? 'selected' : ''}>${K.esc(K.L('ጨለማ', 'Dark'))}</option>
+              <option value="light" ${K.state.theme === 'light' ? 'selected' : ''}>${K.esc(K.L('ብርሃን', 'Light'))}</option>
+              <option value="auto" ${K.state.theme === 'auto' ? 'selected' : ''}>${K.esc(K.L('ራስ-ሰር', 'Auto'))}</option>
+            </select>
+          </div>
           <div><label class="lbl">VAT (%)</label><input id="stVat" type="number" min="0" max="50" class="inp sm mono" value="${K.state.vatRate || 15}"></div>
+        </div>
+        <div>
+          <label class="lbl">${K.esc(K.L('የንግድ ዘርፍ (Preset)', 'Industry Preset'))}</label>
+          <select class="sel sm" onchange="KoraAdmin.setIndustryPreset(this.value)">
+            <option value="general" ${K.state.industry === 'general' ? 'selected' : ''}>${K.esc(K.L('ጠቅላላ ንግድ', 'General Trade'))}</option>
+            <option value="metal" ${K.state.industry === 'metal' ? 'selected' : ''}>${K.esc(K.L('ብረታ ብረት እና ህንፃ መሳሪያ', 'Steel & Hardware'))}</option>
+            <option value="fmcg" ${K.state.industry === 'fmcg' ? 'selected' : ''}>${K.esc(K.L('ምግብ እና መጠጥ (FMCG)', 'FMCG / Expiry'))}</option>
+            <option value="retail" ${K.state.industry === 'retail' ? 'selected' : ''}>${K.esc(K.L('ችርቻሮ ሱቅ', 'Retail Shop'))}</option>
+          </select>
         </div>
         <button type="button" class="btn teal sm" onclick="KoraAdmin.saveOrgSettings()">${K.esc(K.t('save'))}</button>
       </div>
@@ -1321,13 +1802,34 @@
       ['showPadField', K.t('padNo')], ['showDriverField', `${K.t('driver')} / ${K.t('plate')}`],
       ['showKgField', K.t('weightKg')], ['showNoteField', K.t('notePh')]
     ];
+    const mods = [
+      ['sales', K.t('sSales')], ['warehouse', K.t('tWarehouse')],
+      ['purchase', K.t('sPurchases')], ['customer', K.t('customer')]
+    ];
+    const curList = K.state.customForms?.[formCfgTab] || [];
+
     K.ui?.openModal(K.t('mFormCfg'), `
       <div class="sub-card">
+        <b style="font-size:12px;color:var(--teal);">${K.esc(K.L('የመጋዘን ነባር መስኮች', 'Standard Warehouse Fields'))}</b>
         ${flds.map(([k, lbl]) => `
-          <div class="card-row" style="padding:5px 0;border-bottom:1px dashed var(--border);">
+          <div class="card-row" style="padding:4px 0;border-bottom:1px dashed var(--border);">
             <span style="font-size:12px;font-weight:800;">${K.esc(lbl)}</span>
             <input type="checkbox" class="sw-inp" ${c[k] ? 'checked' : ''} onchange="Kora.state.cfg['${k}']=this.checked;Kora.saveState();">
           </div>`).join('')}
+      </div>
+      <div class="sub-card">
+        <b style="font-size:12px;color:var(--teal);">${K.esc(K.L('የድርጅቱ ብጁ የቅጽ መስኮች (ያለ ኮድ)', 'Custom Form Fields (No-Code)'))}</b>
+        <div class="chip-row">${mods.map(([k, lbl]) => `<button type="button" class="f-chip ${formCfgTab === k ? 'on' : ''}" onclick="KoraAdmin.setFormCfgTab('${k}')">${K.esc(lbl)} (${(K.state.customForms?.[k] || []).length})</button>`).join('')}</div>
+        <div style="display:grid;grid-template-columns:1fr 86px auto;gap:5px;">
+          <input id="cfNewLbl" class="inp sm" placeholder="${K.esc(K.L('የመስክ ስም...', 'Field name...'))}">
+          <select id="cfNewType" class="sel sm"><option value="text">${K.esc(K.L('ጽሁፍ', 'Text'))}</option><option value="number">${K.esc(K.L('ቁጥር', 'Num'))}</option><option value="date">${K.esc(K.L('ቀን', 'Date'))}</option></select>
+          <button type="button" class="btn teal sm" onclick="KoraAdmin.addCustomFormField()">+</button>
+        </div>
+        ${curList.map((f, idx) => `
+          <div class="card-row" style="padding:4px 0;border-bottom:1px dashed var(--border);">
+            <span style="font-size:12px;font-weight:800;">${K.esc(f.label)} <span class="pill">${K.esc(f.type)}</span></span>
+            <button type="button" class="icon-btn sm" style="color:var(--rose);" onclick="KoraAdmin.delCustomFormField('${formCfgTab}',${idx})">${K.ico('trash', 'ic-xs')}</button>
+          </div>`).join('') || `<div class="muted-sm" style="text-align:center;padding:6px;">${K.esc(K.t('noData'))}</div>`}
       </div>`, `
       <button type="button" class="btn teal" style="grid-column:span 2;" onclick="Kora.ui.closeModal();Kora.ui.renderView();">${K.esc(K.t('close'))}</button>`);
   }
@@ -1338,24 +1840,65 @@
     openRackModal, saveRack, delRack,
     openBankModal, saveBank,
     openSupplierModal, saveSupplier,
-    delSupplier(id) { K.state.suppliers = K.state.suppliers.filter((x) => !K.sameId(x.id, id)); K.saveState(); K.ui?.renderView(); },
+    delSupplier(id) {
+      if (!K.isOwner() && !K.hasPerm('banks')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
+      K.state.suppliers = K.state.suppliers.filter((x) => !K.sameId(x.id, id));
+      K.saveState(); K.ui?.renderView();
+    },
     openCustomerModal, saveCustomer,
-    delCustomer(id) { K.state.customers = K.state.customers.filter((x) => !K.sameId(x.id, id)); K.saveState(); K.ui?.renderView(); },
+    delCustomer(id) {
+      if (!K.isOwner() && !K.hasPerm('banks')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
+      K.state.customers = K.state.customers.filter((x) => !K.sameId(x.id, id));
+      K.saveState(); K.ui?.renderView();
+    },
     openExpenseModal, saveExpense,
+    // HR & Team
+    setHrSub(s) { hrSub = s; K.ui?.renderView(); },
+    openScheduleModal, saveSchedule,
+    delSchedule(id) {
+      if (!K.isOwner()) return;
+      ensureHrState();
+      K.state.hr.schedules = K.state.hr.schedules.filter((x) => !K.sameId(x.id, id));
+      K.saveState(); K.ui?.renderView();
+    },
+    openLeaveModal, saveLeave, reviewLeave,
+    openAdvanceModal, saveAdvance, payStaffSalary,
     openUserModal, saveUser,
-    delUser(id) { K.state.users = K.state.users.filter((x) => !K.sameId(x.id, id)); K.saveState(); K.ui?.renderView(); },
+    delUser(id) {
+      if (!K.isOwner()) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
+      K.state.users = K.state.users.filter((x) => !K.sameId(x.id, id));
+      K.logAudit('USER_DEL', id, '');
+      K.saveState(); K.ui?.renderView();
+    },
     openChangePinModal, saveChangePin,
     openChannelModal, saveChannel,
-    delChannel(id) { K.state.channels = K.state.channels.filter((x) => !K.sameId(x.id, id)); K.saveState(); K.ui?.renderView(); },
+    delChannel(id) {
+      if (!K.isOwner() && !K.hasPerm('banks')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
+      K.state.channels = K.state.channels.filter((x) => !K.sameId(x.id, id));
+      K.saveState(); K.ui?.renderView();
+    },
     reviewApproval,
-    openAdModal, saveAd, shareAdOrder,
+    // Market 2.0
+    openAdModal, saveAd, shareAdOrder, addToMarketCart, openMarketCart, cartToProforma,
+    setCartQty(idx, val) { if (marketCart[idx]) { marketCart[idx].qty = Math.max(1, Number(val || 1)); openMarketCart(); } },
+    remCartItem(idx) { marketCart.splice(idx, 1); openMarketCart(); K.ui?.renderView(); },
     async onAdPhoto(inp) { const f = inp?.files?.[0]; if (inp) inp.value = ''; if (f) adPhotoDraft = await K.compressImageFile(f); },
-    delAd(id) { K.state.marketAds = K.state.marketAds.filter((x) => !K.sameId(x.id, id)); K.saveState(); K.ui?.renderView(); },
+    delAd(id) {
+      if (!K.isOwner()) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
+      K.state.marketAds = K.state.marketAds.filter((x) => !K.sameId(x.id, id));
+      K.saveState(); K.ui?.renderView();
+    },
+    // ERP
     setErpSub(s) { erpSub = s; K.ui?.renderView(); },
     openFtModal, saveFt,
     async onFtPhoto(inp) { const f = inp?.files?.[0]; if (inp) inp.value = ''; if (f) ftPhotoDraft = await K.compressImageFile(f); },
-    delFt(id) { K.state.ftRefs = K.state.ftRefs.filter((x) => !K.sameId(x.id, id)); K.saveState(); K.ui?.renderView(); },
+    delFt(id) {
+      if (!K.isOwner()) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
+      K.state.ftRefs = K.state.ftRefs.filter((x) => !K.sameId(x.id, id));
+      K.saveState(); K.ui?.renderView();
+    },
     openDamageModal, saveDamage, openHandoverModal, confirmHandover,
+    // Next-Gen
     setNgSub(s) { ngSub = s; K.ui?.renderView(); },
     loadPhotoDot,
     pdUndo() { pdDots.pop(); K.ui?.renderView(); },
@@ -1367,8 +1910,26 @@
       K.ui?.toast(`+${pdDots.length} ${K.t('counted')}`, 'ok');
     },
     connectBt, printTestReceipt, doGeoCheck, openCommModal, saveComm, payCommission,
+    // Backup, Forms & Settings
     exportBackup, importBackup, openFormCfgModal,
+    setFormCfgTab(tab) { formCfgTab = tab; openFormCfgModal(); },
+    addCustomFormField() {
+      const label = (document.getElementById('cfNewLbl')?.value || '').trim();
+      const type = document.getElementById('cfNewType')?.value || 'text';
+      if (!label) return;
+      if (!K.state.customForms) K.state.customForms = {};
+      if (!Array.isArray(K.state.customForms[formCfgTab])) K.state.customForms[formCfgTab] = [];
+      K.state.customForms[formCfgTab].push({ id: 'cf_' + Date.now().toString(36), label, type });
+      K.saveState(); openFormCfgModal();
+    },
+    delCustomFormField(tab, idx) {
+      if (Array.isArray(K.state.customForms?.[tab])) {
+        K.state.customForms[tab].splice(idx, 1);
+        K.saveState(); openFormCfgModal();
+      }
+    },
     saveOrgSettings() {
+      if (!K.isOwner()) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
       const am = (document.getElementById('stAmN')?.value || '').trim();
       const en = (document.getElementById('stEnN')?.value || '').trim();
       if (am) K.state.org.amName = am;
@@ -1376,7 +1937,18 @@
       K.state.vatRate = Math.max(0, Math.min(50, Number(document.getElementById('stVat')?.value || 15)));
       K.saveState(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
     },
+    setCalendarMode(val) {
+      if (!K.isOwner()) return;
+      K.state.cfg.calendar = val === 'GR' ? 'GR' : 'ET';
+      K.saveState(); K.ui?.renderAll();
+    },
+    setIndustryPreset(mode) {
+      if (!K.isOwner()) return;
+      if (typeof K.applyIndustryPreset === 'function') K.applyIndustryPreset(mode);
+      K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
+    },
     toggleCfg(key, val) {
+      if (!K.isOwner()) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
       K.state.cfg[key] = Boolean(val);
       K.saveState(); K.ui?.renderAll();
     }

@@ -7,7 +7,7 @@
   'use strict';
 
   const CONFIG = {
-    VERSION: 'v35',
+    VERSION: 'v36',
     SUPABASE_URL: 'https://dawnjbtjcpkxowxwucqm.supabase.co',
     SUPABASE_ANON_KEY: 'sb_publishable_Fm6k5BTjEScJbz-4p4SwJA_TGK8uPV6',
     NOTIFY_FUNCTION: 'kora-notify',
@@ -439,7 +439,7 @@
     const today = todayEatIso();
     return {
       lang: 'am',
-      theme: localStorage.getItem(CONFIG.THEME_KEY) === 'light' ? 'light' : 'dark',
+      theme: ['light', 'dark', 'auto'].includes(localStorage.getItem(CONFIG.THEME_KEY)) ? localStorage.getItem(CONFIG.THEME_KEY) : 'dark',
       privacyBlur: localStorage.getItem(CONFIG.PRIVACY_KEY) === '1',
       loggedIn: false,
       activeUserId: 'u_owner',
