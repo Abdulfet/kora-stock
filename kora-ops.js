@@ -1,8 +1,12 @@
 // =============================================================================
-// ኮራ ስቶክ (Kora Stock v2.0) — Warehouse, Tally & Dispatch Engine (kora-ops.js)
-// Covers: Fast Entry (OUT/IN/Transfer, Safe Drag Basket, Available Stock Guard),
-// Rack Map & Smart QR Scanner, Alerts, Industrial Tally (Hard-Stop, Per-Carrier
-// Debounce, Explicit Audit Branch, Amharic Voice), Gate Pass, Dispatch & Fleet.
+// ኮራ ስቶክ (Kora Stock v2.0 — v36) — Warehouse, Tally & Transport 2.0 (kora-ops.js)
+// Covers:
+// • Fast Entry (OUT/IN/Transfer, Multi-Unit Support, Safe Drag Basket, Stock Guard)
+// • Full Ledger CRUD (Void/Restore, Edit + Chain Recalc, Hard Delete, Bin Card, Share)
+// • Rack Map & Smart Multi-Format QR Scanner + Branch-Configured Alerts
+// • Industrial Tally (Smart Focus Capsule, Hard-Stop, Per-Carrier Debounce, Voice)
+// • Transport 2.0 (OSRM Real Road Routing + Alternatives, Clean Markers, Pin Picker,
+//   Digital Signature Delivery Confirmation, Trip Costs, Gate Pass & Fleet)
 // =============================================================================
 (function (global) {
   'use strict';
@@ -16,8 +20,11 @@
   let entryBasket = [];
   let transferBasket = [];
   let transferDest = '';
-  let entryForm = { branch: '', docNo: '', party: '', ref: '', driver: '', plate: '', fiscal: '', po: '', license: '', receiver: '', kg: '', note: '', photoData: '' };
-  let activeRackKey = ''; // 'branch|code' (prevents Rack A collision across branches!)
+  let entryForm = {
+    branch: '', docNo: '', party: '', ref: '', driver: '', plate: '',
+    fiscal: '', po: '', license: '', receiver: '', kg: '', note: '', photoData: '', customFields: {}
+  };
+  let activeRackKey = ''; // 'branch|code' (prevents Rack A collision across branches)
   let bulkMapMode = false;
   let bulkMapSlots = {};
   let activeBinSlots = [];
@@ -28,9 +35,84 @@
   let ppSide = 0;
   let qrStream = null;
   let qrLoopId = null;
+
+  // Transport 2.0 & Map State
   let leafletMap = null;
+  let pickerMap = null;
   let leafletLoading = null;
+  let routeLayerGroup = null;
+  let selectedOrderId = null;
+  let cachedRoutes = [];
+  let selectedRouteIdx = 0;
+  let pickerCoords = { lat: 8.9974, lng: 38.7892 };
   let podPhotoDraft = '';
+
+  const DISPATCH_STAGES = [
+    { k: 'open',       am: 'ክፍት',         en: 'Open',       cls: 'amber' },
+    { k: 'assigned',   am: 'ሹፌር ተመድቧል',  en: 'Assigned',   cls: 'primary' },
+    { k: 'loading',    am: 'በመጫን ላይ',     en: 'Loading',    cls: 'teal' },
+    { k: 'in_transit', am: 'በጉዞ ላይ',      en: 'In Transit', cls: 'teal' },
+    { k: 'arrived',    am: 'ደርሷል',        en: 'Arrived',    cls: 'emerald' },
+    { k: 'delivered',  am: 'ተረክቧል',       en: 'Delivered',  cls: 'emerald' }
+  ];
+
+  const PRESET_ZONES = [
+    { name: 'ቦሌ',         lat: 8.9974, lng: 38.7892 },
+    { name: 'መገናኛ',       lat: 9.0205, lng: 38.8024 },
+    { name: 'መርካቶ',       lat: 9.0308, lng: 38.7369 },
+    { name: 'ቃሊቲ / አቃቂ',   lat: 8.8950, lng: 38.7710 },
+    { name: 'ሳሪስ',        lat: 8.9522, lng: 38.7655 },
+    { name: 'ሲኤምሲ',       lat: 9.0227, lng: 38.8520 },
+    { name: 'ጀሞ / ለቡ',     lat: 8.9570, lng: 38.7185 },
+    { name: 'ፒያሳ',        lat: 9.0331, lng: 38.7501 },
+    { name: 'ካዛንቺስ',      lat: 9.0175, lng: 38.7675 },
+    { name: 'አዳማ',        lat: 8.5400, lng: 39.2700 }
+  ];
+
+  function ensureOpsCss() {
+    if (document.getElementById('koraOpsCss')) return;
+    const st = document.createElement('style');
+    st.id = 'koraOpsCss';
+    st.textContent = `
+      .kops-pin-wrap { position: relative; width: 0; height: 0; }
+      .kops-pin-pill {
+        position: absolute; left: 0; bottom: 0; transform: translate(-50%, -7px);
+        width: max-content; max-width: 168px; padding: 4px 9px; border-radius: 12px;
+        font-size: 11px; font-weight: 800; line-height: 1.2;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        display: inline-flex; align-items: center; gap: 4px;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45); pointer-events: auto;
+      }
+      .kops-pin-pill.wh { background: #0f172a; color: #5eead4; border: 2px solid #14b8a6; }
+      .kops-pin-pill.truck { background: #064e3b; color: #ecfdf5; border: 2px solid #10b981; }
+      .kops-pin-pill.truck.off { background: #1e293b; color: #cbd5e1; border-color: #64748b; }
+      .kops-pin-pill.drop { background: #78350f; color: #fef3c7; border: 2px solid #f59e0b; }
+      .kops-pin-dot {
+        position: absolute; left: 0; top: 0; transform: translate(-50%, -50%);
+        width: 10px; height: 10px; border-radius: 50%;
+        background: #14b8a6; border: 2px solid #ffffff;
+        box-shadow: 0 0 8px rgba(0, 0, 0, 0.6);
+      }
+      .kops-pin-dot.drop { background: #f59e0b; }
+      .kops-alt-bar { display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; padding: 2px 0; }
+      .kops-alt-bar::-webkit-scrollbar { display: none; }
+      .kops-alt-chip {
+        height: 30px; padding: 0 10px; border-radius: 15px; flex-shrink: 0;
+        border: 1px solid var(--border-strong); background: var(--surface);
+        color: var(--text); font-size: 11px; font-weight: 800;
+        display: inline-flex; align-items: center; gap: 5px;
+      }
+      .kops-alt-chip.on { background: var(--seg-teal-bg); border-color: var(--teal); color: var(--teal-ink); }
+      .kops-picker-map {
+        width: 100%; height: 185px; border-radius: 11px; overflow: hidden;
+        border: 1px solid var(--border-strong); margin-top: 6px;
+      }
+      .kops-steps { display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; margin: 2px 0; }
+      .kops-step-bar { height: 4px; border-radius: 2px; background: var(--border-strong); }
+      .kops-step-bar.on { background: var(--teal); }
+    `;
+    document.head.appendChild(st);
+  }
 
   function getEntryBranch() {
     const me = K.curUser();
@@ -44,7 +126,7 @@
       branch,
       docNo: K.getSuggestedBranchDoc(branch),
       party: '', ref: '', driver: '', plate: '', fiscal: '', po: '',
-      license: '', receiver: K.curUser()?.name || '', kg: '', note: '', photoData: ''
+      license: '', receiver: K.curUser()?.name || '', kg: '', note: '', photoData: '', customFields: {}
     };
   }
 
@@ -100,7 +182,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 2. Fast Warehouse Entry (OUT / IN / TRANSFER + Safe Drag Basket)
+  // 2. Fast Warehouse Entry (OUT / IN / TRANSFER + Multi-Unit + Safe Drag Basket)
   // ---------------------------------------------------------------------------
   function renderFastEntry(root) {
     ensureEntryHeaderBranch();
@@ -179,6 +261,8 @@
         ${opt.length ? `<div class="grid-2">${opt.join('')}</div>` : ''}`;
     }
 
+    const customWhHtml = typeof K.renderCustomFieldsHtml === 'function' ? K.renderCustomFieldsHtml('warehouse', entryForm.customFields || {}, 'wh_cf_') : '';
+
     root.innerHTML = `
       <div class="seg">
         <button type="button" class="seg-btn ${entryMode === 'OUT' ? 'out' : ''}" onclick="KoraOps.setEntryMode('OUT')">${K.esc(K.t('modeOut'))}</button>
@@ -186,7 +270,7 @@
         ${K.state.cfg.modTransfer && otherBranches.length ? `<button type="button" class="seg-btn ${isTrf ? 'teal' : ''}" onclick="KoraOps.setEntryMode('TRANSFER')">${K.esc(K.t('modeTransfer'))}</button>` : ''}
       </div>
 
-      <div class="card">${formHtml}</div>
+      <div class="card">${formHtml}${customWhHtml}</div>
 
       <div class="card-row">
         <span class="muted-sm">${K.esc(br)} · ${items.length} ${K.esc(K.L('ዕቃዎች', 'items'))}</span>
@@ -206,8 +290,8 @@
                 <span class="mono" style="font-size:11.5px;font-weight:900;color:${avail <= 0 ? 'var(--amber)' : 'var(--emerald)'};">${K.fmtNum(bal)}</span>
               </div>
               <div class="card-row muted-sm">
-                <span>${K.esc(it.zoneCode || '-')} · ${K.esc(K.getUnitLabel(it))}${resQ > 0 ? ` · 🔒${K.fmtNum(resQ)}` : ''}</span>
-                <button type="button" class="btn ghost sm" style="height:22px;padding:0 6px;color:var(--teal);border-color:var(--teal);" onclick="event.stopPropagation();KoraOps.jumpItemToTally('${K.escJs(it.id)}')">${K.ico('tally', 'ic-xs')}</button>
+                <span style="display:inline-flex;align-items:center;gap:3px;">${K.ico('box', 'ic-xs')}<span>${K.esc(it.zoneCode || '-')} · ${K.esc(K.getUnitLabel(it))}${resQ > 0 ? ` · ${K.L('የተያዘ', 'Res')}:${K.fmtNum(resQ)}` : ''}</span></span>
+                <button type="button" class="btn ghost sm" style="height:24px;min-height:24px;padding:0 6px;color:var(--teal);border-color:var(--teal);" onclick="event.stopPropagation();KoraOps.jumpItemToTally('${K.escJs(it.id)}')">${K.ico('tally', 'ic-xs')}</button>
               </div>
             </div>`;
         }).join('') || `<div class="card" style="grid-column:1/-1;text-align:center;color:var(--muted);">${K.esc(K.t('noData'))}</div>`}
@@ -230,7 +314,7 @@
     if (list.length) renderBasketRows(list, isIn, isTrf);
   }
 
-  // Uses live DOM row lookup instead of stale inline index (Fixes drag-reorder corruption!)
+  // Uses live DOM row lookup instead of stale inline index (Fixes drag-reorder corruption)
   function renderBasketRows(list, isIn, isTrf) {
     const box = document.getElementById('koraEntryBasketList');
     if (!box) return;
@@ -241,8 +325,8 @@
       row.innerHTML = `
         <div style="display:flex;align-items:center;gap:6px;width:100%;">
           <span class="drag-handle">${i + 1}</span>
-          <span style="flex:1;min-width:0;font-size:12px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${K.esc(b.name)}</span>
-          <input type="number" min="0.01" step="any" class="inp sm mono b-q-inp" style="width:72px;text-align:center;" value="${b.qty}">
+          <span style="flex:1;min-width:0;font-size:12px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${K.esc(b.name)} <small class="muted-sm">(${K.esc(b.unit || '')})</small></span>
+          <input type="number" min="0.01" step="any" class="inp sm mono b-q-inp" style="width:74px;text-align:center;" value="${b.qty}">
           <button type="button" class="icon-btn sm b-del-btn" style="color:var(--rose);">${K.ico('close', 'ic-xs')}</button>
         </div>
         ${isIn ? `<input class="inp sm b-rem-inp" style="height:28px;font-size:11px;" value="${K.esc(b.remark || '')}" placeholder="${K.esc(K.t('lineRemark'))}">` : ''}`;
@@ -308,6 +392,7 @@
     const br = getEntryBranch();
     const avail = K.getAvailableStock(it, br);
     const isIn = entryMode === 'IN';
+    const hasSub = Number(it.packSize || 1) > 1;
     K.vib(14);
     K.ui?.openModal(it.name, `
       <div class="sub-card">
@@ -315,6 +400,14 @@
           <span class="muted-sm">${K.esc(K.formatLoc(it))}</span>
           <span class="pill teal">${K.esc(K.L('የሚሸጥ', 'Avail'))}: ${K.fmtNum(avail)} ${K.esc(K.getUnitLabel(it))}</span>
         </div>
+        ${hasSub ? `
+          <div>
+            <label class="lbl">${K.esc(K.L('መለኪያ', 'Unit'))}</label>
+            <select id="qkUnitMode" class="sel sm">
+              <option value="main">${K.esc(K.getUnitLabel(it))} (1)</option>
+              <option value="sub">${K.esc(K.getSubUnitLabel(it))} (1/${it.packSize})</option>
+            </select>
+          </div>` : ''}
         <input id="qkQty" type="number" min="0.01" step="any" inputmode="decimal" class="inp mono" style="height:44px;font-size:19px;text-align:center;" placeholder="${K.esc(K.t('qty'))}" onkeydown="if(event.key==='Enter') KoraOps.confirmQuickQty('${K.escJs(it.id)}')">
         ${isIn ? `<input id="qkRem" class="inp sm" placeholder="${K.esc(K.t('lineRemark'))}">` : ''}
       </div>`, `
@@ -324,27 +417,39 @@
   }
 
   function confirmQuickQty(itemId) {
-    const qty = K.round4(Math.max(0, Number(document.getElementById('qkQty')?.value || 0)));
+    const rawQty = K.round4(Math.max(0, Number(document.getElementById('qkQty')?.value || 0)));
     const remark = (document.getElementById('qkRem')?.value || '').trim();
+    const uMode = document.getElementById('qkUnitMode')?.value || 'main';
     const it = K.state.inventory.find((x) => K.sameId(x.id, itemId));
-    if (!it || qty <= 0) return;
+    if (!it || rawQty <= 0) return;
+
+    const ps = Math.max(1, Number(it.packSize || 1));
+    const qty = uMode === 'sub' ? K.round4(rawQty / ps) : rawQty;
+    const noteSuffix = uMode === 'sub' ? `${K.fmtNum(rawQty)} ${K.getSubUnitLabel(it)}` : '';
+    const finalRemark = [noteSuffix, remark].filter(Boolean).join(' · ');
 
     if (entryMode === 'TRANSFER') {
       const ex = transferBasket.find((x) => K.sameId(x.itemId, itemId));
       if (ex) ex.qty = K.round4(ex.qty + qty);
       else transferBasket.push({ lineKey: 'ln_' + Date.now(), itemId: it.id, name: it.name, unit: K.getUnitLabel(it), qty });
-    } else if (entryMode === 'IN' && remark) {
-      entryBasket.push({ lineKey: 'ln_' + Date.now() + '_' + Math.random().toString(36).slice(2, 4), itemId: it.id, name: it.name, unit: K.getUnitLabel(it), loc: it.zoneCode || 'A-01', qty, remark });
+    } else if (entryMode === 'IN' && finalRemark) {
+      entryBasket.push({
+        lineKey: 'ln_' + Date.now() + '_' + Math.random().toString(36).slice(2, 4),
+        itemId: it.id, name: it.name, unit: K.getUnitLabel(it), loc: it.zoneCode || 'A-01', qty, remark: finalRemark
+      });
     } else {
       const ex = entryBasket.find((x) => K.sameId(x.itemId, itemId) && !x.remark);
       if (ex) ex.qty = K.round4(ex.qty + qty);
-      else entryBasket.push({ lineKey: 'ln_' + Date.now(), itemId: it.id, name: it.name, unit: K.getUnitLabel(it), loc: it.zoneCode || 'A-01', qty, remark: '' });
+      else entryBasket.push({ lineKey: 'ln_' + Date.now(), itemId: it.id, name: it.name, unit: K.getUnitLabel(it), loc: it.zoneCode || 'A-01', qty, remark: finalRemark });
     }
 
     K.vib(16); K.ui?.closeModal(); K.ui?.renderView();
   }
 
   function submitEntry(btn) {
+    if (typeof K.readCustomFields === 'function') {
+      entryForm.customFields = K.readCustomFields('warehouse', 'wh_cf_');
+    }
     if (entryMode === 'TRANSFER') { submitBranchTransfer(btn); return; }
     if (!entryBasket.length) return;
     if (entryMode === 'IN' && K.state.cfg.modSupplierForm) {
@@ -389,7 +494,8 @@
           itemId: it.id, itemName: it.name, unit: K.getUnitLabel(it), loc: it.zoneCode || 'A-01',
           openBal, inQty: Number(b.qty), outQty: 0, endBal,
           party: entryForm.party || '-', ref: `${entryForm.driver || '-'} / ${entryForm.plate || '-'}`,
-          remark: b.remark || '', attRef: idx === 0 ? photoId : '', sigRef: idx === 0 ? sigId : '', date: today
+          remark: b.remark || '', customFields: entryForm.customFields || {},
+          attRef: idx === 0 ? photoId : '', sigRef: idx === 0 ? sigId : '', date: today
         });
       });
 
@@ -411,7 +517,6 @@
     });
   }
 
-  // Enforces getAvailableStock() on manual OUT so reserved sales stock is NEVER stolen!
   function executeWarehouseMove(dir, hdr, br, lines, onDone, btn) {
     const today = K.todayEatIso();
     if (K.isDateLocked(br, today)) { K.ui?.toast(K.t('errPeriodLocked'), 'err'); return false; }
@@ -434,29 +539,35 @@
     const docNo = (hdr.docNo || '').trim() || K.nextBranchDoc(br);
     const isDup = K.state.warehouseLedger.some((r) => r.status === 'valid' && r.branch === br && r.docNo === docNo);
     const runCommit = () => {
-      clean.forEach((l, idx) => {
-        const it = K.state.inventory.find((x) => K.sameId(x.id, l.itemId));
-        if (!it) return;
-        if (!it.branchStock) it.branchStock = {};
-        const openBal = K.getItemStock(it, br);
-        const endBal = K.round4(dir === 'IN' ? openBal + Number(l.qty) : Math.max(0, openBal - Number(l.qty)));
-        it.branchStock[br] = endBal;
-        K.state.warehouseLedger.push({
-          id: 'wl_' + Date.now() + '_' + idx, docNo, type: dir, status: 'valid', branch: br,
-          itemId: it.id, itemName: it.name, unit: K.getUnitLabel(it), loc: it.zoneCode || 'A-01',
-          openBal, inQty: dir === 'IN' ? Number(l.qty) : 0, outQty: dir === 'OUT' ? Number(l.qty) : 0, endBal,
-          party: hdr.party || '-', ref: [hdr.ref, hdr.driver, hdr.plate, hdr.note].filter(Boolean).join(' · ') || '-',
-          date: today
+      const doWrite = async () => {
+        clean.forEach((l, idx) => {
+          const it = K.state.inventory.find((x) => K.sameId(x.id, l.itemId));
+          if (!it) return;
+          if (!it.branchStock) it.branchStock = {};
+          const openBal = K.getItemStock(it, br);
+          const endBal = K.round4(dir === 'IN' ? openBal + Number(l.qty) : Math.max(0, openBal - Number(l.qty)));
+          it.branchStock[br] = endBal;
+          K.state.warehouseLedger.push({
+            id: 'wl_' + Date.now() + '_' + idx, docNo, type: dir, status: 'valid', branch: br,
+            itemId: it.id, itemName: it.name, unit: K.getUnitLabel(it), loc: it.zoneCode || 'A-01',
+            openBal, inQty: dir === 'IN' ? Number(l.qty) : 0, outQty: dir === 'OUT' ? Number(l.qty) : 0, endBal,
+            party: hdr.party || '-',
+            ref: [hdr.ref, hdr.driver, hdr.plate, hdr.note, l.remark].filter(Boolean).join(' · ') || '-',
+            customFields: hdr.customFields || {},
+            date: today
+          });
         });
-      });
 
-      const brObj = K.state.branches.find((x) => x.name === br);
-      const dn = K.docNumInt(docNo);
-      if (brObj && dn > Number(brObj.seq || 0)) brObj.seq = dn;
+        const brObj = K.state.branches.find((x) => x.name === br);
+        const dn = K.docNumInt(docNo);
+        if (brObj && dn > Number(brObj.seq || 0)) brObj.seq = dn;
 
-      K.logAudit(`WH_${dir}`, docNo, `${br} · ${clean.length} items`);
-      if (onDone) onDone();
-      K.saveState(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
+        K.logAudit(`WH_${dir}`, docNo, `${br} · ${clean.length} items`);
+        if (onDone) onDone();
+        K.saveState(); K.ui?.renderAll(); K.grid?.refresh(); K.ui?.toast(K.t('savedOk'), 'ok');
+      };
+      if (btn && K.ui?.withBusy) K.ui.withBusy(btn, doWrite);
+      else doWrite();
     };
 
     if (isDup) {
@@ -467,7 +578,6 @@
     return true;
   }
 
-  // Branch Transfer Send & Receive (Enforces received <= sentQty!)
   function submitBranchTransfer(btn) {
     const fromBr = getEntryBranch();
     const toBr = transferDest;
@@ -484,33 +594,38 @@
       }
     }
 
-    const trNo = K.nextDocSeq('TRF');
-    const itemsSnap = [];
-    transferBasket.forEach((b, idx) => {
-      const it = K.state.inventory.find((x) => K.sameId(x.id, b.itemId));
-      if (!it) return;
-      if (!it.branchStock) it.branchStock = {};
-      const openBal = K.getItemStock(it, fromBr);
-      const endBal = K.round4(Math.max(0, openBal - Number(b.qty)));
-      it.branchStock[fromBr] = endBal;
-      itemsSnap.push({ itemId: it.id, name: it.name, unit: K.getUnitLabel(it), sentQty: Number(b.qty), receivedQty: 0 });
-      K.state.warehouseLedger.push({
-        id: 'wl_' + Date.now() + '_' + idx, docNo: trNo, type: 'OUT', status: 'valid', branch: fromBr,
-        itemId: it.id, itemName: it.name, unit: K.getUnitLabel(it), loc: it.zoneCode || 'A-01',
-        openBal, inQty: 0, outQty: Number(b.qty), endBal, party: toBr,
-        ref: `${entryForm.driver || '-'} / ${entryForm.plate || '-'}`, reason: 'TRANSFER_OUT', date: today
+    const doTrf = async () => {
+      const trNo = K.nextDocSeq('TRF');
+      const itemsSnap = [];
+      transferBasket.forEach((b, idx) => {
+        const it = K.state.inventory.find((x) => K.sameId(x.id, b.itemId));
+        if (!it) return;
+        if (!it.branchStock) it.branchStock = {};
+        const openBal = K.getItemStock(it, fromBr);
+        const endBal = K.round4(Math.max(0, openBal - Number(b.qty)));
+        it.branchStock[fromBr] = endBal;
+        itemsSnap.push({ itemId: it.id, name: it.name, unit: K.getUnitLabel(it), sentQty: Number(b.qty), receivedQty: 0 });
+        K.state.warehouseLedger.push({
+          id: 'wl_' + Date.now() + '_' + idx, docNo: trNo, type: 'OUT', status: 'valid', branch: fromBr,
+          itemId: it.id, itemName: it.name, unit: K.getUnitLabel(it), loc: it.zoneCode || 'A-01',
+          openBal, inQty: 0, outQty: Number(b.qty), endBal, party: toBr,
+          ref: `${entryForm.driver || '-'} / ${entryForm.plate || '-'}`, reason: 'TRANSFER_OUT', date: today
+        });
       });
-    });
 
-    K.state.branchTransfers.unshift({
-      id: 'trf_' + Date.now(), transferNo: trNo, fromBranch: fromBr, toBranch: toBr,
-      driver: entryForm.driver || '', plate: entryForm.plate || '', note: entryForm.note || '',
-      items: itemsSnap, status: 'IN_TRANSIT', date: today
-    });
-    K.logAudit('TRANSFER_OUT', trNo, `${fromBr} ➔ ${toBr}`);
-    transferBasket = [];
-    resetEntryHeader(fromBr);
-    K.saveState(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
+      K.state.branchTransfers.unshift({
+        id: 'trf_' + Date.now(), transferNo: trNo, fromBranch: fromBr, toBranch: toBr,
+        driver: entryForm.driver || '', plate: entryForm.plate || '', note: entryForm.note || '',
+        items: itemsSnap, status: 'IN_TRANSIT', date: today
+      });
+      K.logAudit('TRANSFER_OUT', trNo, `${fromBr} ➔ ${toBr}`);
+      transferBasket = [];
+      resetEntryHeader(fromBr);
+      K.saveState(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
+    };
+
+    if (btn && K.ui?.withBusy) K.ui.withBusy(btn, doTrf);
+    else doTrf();
   }
 
   function openReceiveTransferModal(trId) {
@@ -538,7 +653,6 @@
     let hasDiff = false;
 
     (tr.items || []).forEach((x, idx) => {
-      // Strictly cap receivedQty <= sentQty to prevent creating phantom stock!
       const rec = Math.min(Number(x.sentQty || 0), vals[idx] ?? Number(x.sentQty || 0));
       x.receivedQty = rec;
       if (rec !== Number(x.sentQty || 0)) hasDiff = true;
@@ -562,6 +676,244 @@
     K.logAudit('TRANSFER_IN', tr.transferNo, `${tr.toBranch}${hasDiff ? ' (SHORTAGE)' : ''}`);
     K.saveState(); K.ui?.closeModal(); K.ui?.renderAll();
     K.ui?.toast(hasDiff ? K.L('ተረክቧል (ጉድለት ተመዝግቧል)', 'Received with discrepancy') : K.t('savedOk'), hasDiff ? 'warn' : 'ok');
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2B. Ledger Document Void / Edit / Delete, Chain Recalc, Bin Card & Share
+  //     (Resolves all 6 KoraGrid P0 integration hooks with strict RBAC & invariants)
+  // ---------------------------------------------------------------------------
+  function recalcBranchItemChain(itemId, branch) {
+    const it = K.state.inventory.find((x) => K.sameId(x.id, itemId));
+    if (!it || !branch) return;
+    const rows = (K.state.warehouseLedger || [])
+      .filter((r) => r.status === 'valid' && r.branch === branch && K.sameId(r.itemId, itemId))
+      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || String(a.id || '').localeCompare(String(b.id || '')));
+    let runEnd = K.getItemStock(it, branch);
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const r = rows[i];
+      r.endBal = K.round4(runEnd);
+      r.openBal = K.round4(Math.max(0, runEnd - Number(r.inQty || 0) + Number(r.outQty || 0)));
+      runEnd = r.openBal;
+    }
+  }
+
+  function toggleLedgerDocVoid(docNo, branch, makeVoid) {
+    if (!K.isOwner() && !K.hasPerm('editVoid')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
+    const rows = (K.state.warehouseLedger || []).filter((r) => r.docNo === docNo && r.branch === branch);
+    if (!rows.length) return;
+    if (K.isDateLocked(branch, rows[0].date)) { K.ui?.toast(K.t('errPeriodLocked'), 'err'); return; }
+
+    K.ui?.verifyPin(true, () => {
+      const deltaMap = {};
+      rows.forEach((r) => {
+        if (makeVoid && r.status !== 'valid') return;
+        if (!makeVoid && r.status !== 'void') return;
+        const k = String(r.itemId);
+        const d = makeVoid
+          ? (Number(r.outQty || 0) - Number(r.inQty || 0))
+          : (Number(r.inQty || 0) - Number(r.outQty || 0));
+        deltaMap[k] = K.round4((deltaMap[k] || 0) + d);
+      });
+
+      for (const [itId, delta] of Object.entries(deltaMap)) {
+        if (delta < 0) {
+          const it = K.state.inventory.find((x) => K.sameId(x.id, itId));
+          if (it && K.getAvailableStock(it, branch) + delta < -0.0001) {
+            K.ui?.toast(`${K.t('errStock')}: ${it.name}`, 'err');
+            return;
+          }
+        }
+      }
+
+      rows.forEach((r) => { r.status = makeVoid ? 'void' : 'valid'; });
+      Object.entries(deltaMap).forEach(([itId, delta]) => {
+        const it = K.state.inventory.find((x) => K.sameId(x.id, itId));
+        if (!it) return;
+        if (!it.branchStock) it.branchStock = {};
+        it.branchStock[branch] = K.round4(Math.max(0, K.getItemStock(it, branch) + delta));
+        recalcBranchItemChain(it.id, branch);
+      });
+
+      K.logAudit(makeVoid ? 'WH_DOC_VOID' : 'WH_DOC_RESTORE', docNo, branch);
+      K.saveState(); K.ui?.renderAll(); K.grid?.refresh(); K.ui?.toast(K.t('savedOk'), 'ok');
+    });
+  }
+
+  function openEditDocModal(docNo, branch) {
+    if (!K.isOwner() && !K.hasPerm('editVoid')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
+    const rows = (K.state.warehouseLedger || []).filter((r) => r.docNo === docNo && r.branch === branch && r.status === 'valid');
+    if (!rows.length) return;
+    if (K.isDateLocked(branch, rows[0].date)) { K.ui?.toast(K.t('errPeriodLocked'), 'err'); return; }
+    const h = rows[0];
+
+    K.ui?.openModal(`${K.t('edit')} · ${docNo}`, `
+      <div class="sub-card">
+        <div class="grid-2">
+          <div><label class="lbl">${K.esc(K.t('party'))}</label><input id="edParty" class="inp sm" value="${K.esc(h.party || '')}"></div>
+          <div><label class="lbl">${K.esc(K.L('ቀን', 'Date'))}</label><input id="edDate" type="date" class="inp sm" value="${K.esc(h.date || K.todayEatIso())}"></div>
+        </div>
+        <label class="lbl">${K.esc(K.t('notePh'))}</label>
+        <input id="edRef" class="inp sm" value="${K.esc(h.ref || '')}">
+      </div>
+      <div class="sub-card">
+        ${rows.map((r) => `
+          <div class="card-row" style="padding:4px 0;border-bottom:1px dashed var(--border);">
+            <b style="font-size:12px;">${K.esc(r.itemName)} <span class="pill ${r.inQty > 0 ? 'emerald' : 'rose'}">${r.inQty > 0 ? K.esc(K.L('ገቢ', 'IN')) : K.esc(K.L('ወጪ', 'OUT'))}</span></b>
+            <input type="number" min="0" step="any" class="inp sm mono ed-qty" data-rid="${K.esc(r.id)}" style="width:86px;" value="${r.inQty > 0 ? r.inQty : r.outQty}">
+          </div>`).join('')}
+      </div>`, `
+      <button type="button" class="btn danger" onclick="Kora.ui.closeModal();KoraOps.toggleLedgerDocVoid('${K.escJs(docNo)}','${K.escJs(branch)}',true)">${K.esc(K.t('voidWord'))}</button>
+      <button type="button" class="btn teal" onclick="KoraOps.saveEditDoc('${K.escJs(docNo)}','${K.escJs(branch)}')">${K.esc(K.t('save'))}</button>`);
+  }
+
+  function saveEditDoc(docNo, branch) {
+    if (!K.isOwner() && !K.hasPerm('editVoid')) return;
+    const rows = (K.state.warehouseLedger || []).filter((r) => r.docNo === docNo && r.branch === branch && r.status === 'valid');
+    if (!rows.length) return;
+    const newParty = (document.getElementById('edParty')?.value || '-').trim();
+    const newDate = document.getElementById('edDate')?.value || rows[0].date;
+    const newRef = (document.getElementById('edRef')?.value || '-').trim();
+    if (K.isDateLocked(branch, rows[0].date) || K.isDateLocked(branch, newDate)) {
+      K.ui?.toast(K.t('errPeriodLocked'), 'err');
+      return;
+    }
+
+    const qtyByRid = {};
+    document.querySelectorAll('.ed-qty').forEach((el) => {
+      qtyByRid[el.dataset.rid] = K.round4(Math.max(0, Number(el.value || 0)));
+    });
+
+    const deltaMap = {};
+    rows.forEach((r) => {
+      const nextQ = qtyByRid[r.id] ?? (r.inQty > 0 ? r.inQty : r.outQty);
+      const d = r.inQty > 0 ? (nextQ - Number(r.inQty || 0)) : (Number(r.outQty || 0) - nextQ);
+      deltaMap[String(r.itemId)] = K.round4((deltaMap[String(r.itemId)] || 0) + d);
+    });
+
+    for (const [itId, delta] of Object.entries(deltaMap)) {
+      if (delta < 0) {
+        const it = K.state.inventory.find((x) => K.sameId(x.id, itId));
+        if (it && K.getAvailableStock(it, branch) + delta < -0.0001) {
+          K.ui?.toast(`${K.t('errStock')}: ${it.name}`, 'err');
+          return;
+        }
+      }
+    }
+
+    rows.forEach((r) => {
+      const nextQ = qtyByRid[r.id] ?? (r.inQty > 0 ? r.inQty : r.outQty);
+      if (r.inQty > 0) r.inQty = nextQ; else r.outQty = nextQ;
+      r.party = newParty; r.date = newDate; r.ref = newRef;
+    });
+
+    Object.entries(deltaMap).forEach(([itId, delta]) => {
+      const it = K.state.inventory.find((x) => K.sameId(x.id, itId));
+      if (!it) return;
+      if (!it.branchStock) it.branchStock = {};
+      it.branchStock[branch] = K.round4(Math.max(0, K.getItemStock(it, branch) + delta));
+      recalcBranchItemChain(it.id, branch);
+    });
+
+    K.logAudit('WH_DOC_EDIT', docNo, `${branch} · ${newParty}`);
+    K.saveState(); K.ui?.closeModal(); K.ui?.renderAll(); K.grid?.refresh(); K.ui?.toast(K.t('savedOk'), 'ok');
+  }
+
+  function hardDeleteLedgerDoc(docNo, branch) {
+    if (!K.isOwner()) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
+    const rows = (K.state.warehouseLedger || []).filter((r) => r.docNo === docNo && r.branch === branch);
+    if (!rows.length) return;
+    if (K.isDateLocked(branch, rows[0].date)) { K.ui?.toast(K.t('errPeriodLocked'), 'err'); return; }
+
+    K.ui?.verifyPin(true, () => {
+      const deltaMap = {};
+      rows.forEach((r) => {
+        if (r.status !== 'valid') return;
+        const k = String(r.itemId);
+        deltaMap[k] = K.round4((deltaMap[k] || 0) + Number(r.outQty || 0) - Number(r.inQty || 0));
+      });
+      for (const [itId, delta] of Object.entries(deltaMap)) {
+        if (delta < 0) {
+          const it = K.state.inventory.find((x) => K.sameId(x.id, itId));
+          if (it && K.getAvailableStock(it, branch) + delta < -0.0001) {
+            K.ui?.toast(`${K.t('errStock')}: ${it.name}`, 'err');
+            return;
+          }
+        }
+      }
+      K.state.warehouseLedger = K.state.warehouseLedger.filter((r) => !(r.docNo === docNo && r.branch === branch));
+      Object.entries(deltaMap).forEach(([itId, delta]) => {
+        const it = K.state.inventory.find((x) => K.sameId(x.id, itId));
+        if (!it) return;
+        if (!it.branchStock) it.branchStock = {};
+        it.branchStock[branch] = K.round4(Math.max(0, K.getItemStock(it, branch) + delta));
+        recalcBranchItemChain(it.id, branch);
+      });
+      K.logAudit('WH_DOC_DELETE', docNo, branch);
+      K.saveState(); K.ui?.renderAll(); K.grid?.refresh(); K.ui?.toast(K.t('savedOk'), 'ok');
+    });
+  }
+
+  function openItemBinCard(itemId) {
+    const it = K.state.inventory.find((x) => K.sameId(x.id, itemId));
+    if (!it) return;
+    const br = K.state.branchScope;
+    const rows = (K.state.warehouseLedger || [])
+      .filter((r) => K.sameId(r.itemId, itemId) && (br === 'all' || r.branch === br))
+      .slice(-50).reverse();
+
+    K.ui?.openModal(`${K.L('የዕቃ ታሪክ ካርድ', 'Item Bin Card')} · ${it.name}`, `
+      <div class="kpi-grid">
+        <div class="kpi teal"><span class="kpi-lbl">${K.esc(K.L('ጠቅላላ ቀሪ', 'On Hand'))}</span><span class="kpi-val sm">${K.fmtNum(K.getItemStock(it, br))} ${K.esc(K.getUnitLabel(it))}</span></div>
+        <div class="kpi emerald"><span class="kpi-lbl">${K.esc(K.L('የሚሸጥ', 'Available'))}</span><span class="kpi-val sm">${K.fmtNum(K.getAvailableStock(it, br))}</span></div>
+      </div>
+      <div class="tbl-wrap" style="max-height:48vh;">
+        <table class="tbl">
+          <thead><tr><th>${K.esc(K.t('docNo'))}</th><th class="num">+</th><th class="num">−</th><th class="num">${K.esc(K.L('ቀሪ', 'Bal'))}</th><th>${K.esc(K.L('ቀን', 'Date'))}</th></tr></thead>
+          <tbody>
+            ${rows.map((r) => `
+              <tr style="${r.status === 'void' ? 'opacity:0.5;text-decoration:line-through;' : ''}">
+                <td><b class="mono">${K.esc(r.docNo)}</b><div class="muted-sm">${K.esc(r.party || '-')}</div></td>
+                <td class="num" style="color:var(--emerald);">${r.inQty > 0 ? '+' + K.fmtNum(r.inQty) : ''}</td>
+                <td class="num" style="color:var(--rose);">${r.outQty > 0 ? '-' + K.fmtNum(r.outQty) : ''}</td>
+                <td class="num"><b>${K.fmtNum(r.endBal)}</b></td>
+                <td class="muted-sm">${K.esc(K.fmtDateDisplay(r.date))}</td>
+              </tr>`).join('') || `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:14px;">${K.esc(K.t('noData'))}</td></tr>`}
+          </tbody>
+        </table>
+      </div>`, `
+      <button type="button" class="btn muted" style="grid-column:span 2;" onclick="Kora.ui.closeModal()">${K.esc(K.t('close'))}</button>`);
+  }
+
+  function buildFormattedTextReport(kind, list) {
+    const head = `${K.getOrgName()} — ${K.fmtDateDisplay(K.todayEatIso())}\n`;
+    if (kind === 'daily') {
+      return head + (list || []).map((r, i) =>
+        `${i + 1}. ${r.docNo} | ${r.itemName} | ${r.inQty > 0 ? '+' + K.fmtNum(r.inQty) : '-' + K.fmtNum(r.outQty)} ➔ ${K.fmtNum(r.endBal)} (${r.party || '-'})`
+      ).join('\n');
+    }
+    return head + (list || []).map((x, i) =>
+      `${i + 1}. ${x.name}: ${K.fmtNum(x.bal)} ${x.unit || ''}`.trim()
+    ).join('\n');
+  }
+
+  function openTextShareModal(text) {
+    K.ui?.openModal(K.L('የጽሑፍ ሪፖርት አጋራ', 'Share Text Report'), `
+      <textarea id="koraShareTxtArea" class="txtarea" style="height:200px;">${K.esc(text || '')}</textarea>`, `
+      <button type="button" class="btn muted" onclick="KoraOps.copyTextAreaVal()">${K.esc(K.t('copy'))}</button>
+      <button type="button" class="btn teal" onclick="KoraOps.shareTextAreaVal()">${K.esc(K.t('share'))}</button>`);
+  }
+
+  function copyTextAreaVal() {
+    const txt = document.getElementById('koraShareTxtArea')?.value || '';
+    if (!txt) return;
+    navigator.clipboard?.writeText(txt).then(() => K.ui?.toast(K.t('copy') + ' ✓', 'ok')).catch(() => {});
+  }
+
+  function shareTextAreaVal() {
+    const txt = document.getElementById('koraShareTxtArea')?.value || '';
+    if (!txt) return;
+    if (navigator.share) { navigator.share({ text: txt }).catch(() => {}); return; }
+    copyTextAreaVal();
   }
 
   // ---------------------------------------------------------------------------
@@ -608,7 +960,7 @@
         </div>
         <div style="display:flex;gap:5px;">
           <button type="button" class="icon-btn sm" onclick="KoraOps.openQrScanner()" title="QR">${K.ico('qr', 'ic-xs')}</button>
-          <button type="button" class="icon-btn sm ${bulkMapMode ? 'on' : ''}" onclick="KoraOps.toggleBulkMap()" title="Bulk">${K.ico('check', 'ic-xs')}</button>
+          <button type="button" class="icon-btn sm ${bulkMapMode ? 'on' : ''}" onclick="KoraOps.toggleBulkMap()" title="${K.esc(K.L('በጅምላ ምረጥ', 'Bulk Select'))}">${K.ico('check', 'ic-xs')}</button>
           ${bulkMapMode && selCnt ? `<button type="button" class="btn emerald sm" onclick="KoraOps.openBinModal(null,'')">${K.esc(K.L('መድብ', 'Assign'))} (${selCnt})</button>` : ''}
         </div>
       </div>
@@ -667,7 +1019,6 @@
   function removeBinItem(key, itemId) {
     K.state.binSlots[key] = (K.state.binSlots[key] || []).filter((id) => !K.sameId(id, itemId));
     if (!K.state.binSlots[key].length) delete K.state.binSlots[key];
-    // Update item's zoneCode if removed from its primary bin
     const it = K.state.inventory.find((x) => K.sameId(x.id, itemId));
     const slotCode = key.split('|')[1];
     if (it && it.zoneCode === slotCode) {
@@ -688,7 +1039,6 @@
     K.saveState(); K.ui?.closeModal(); K.ui?.renderView(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
 
-  // Smart QR Scanner (Handles KORA-ITEM|id|zone, KORA|GP-...|code, and A-01 / A-1!)
   async function openQrScanner() {
     K.ui?.openModal(K.L('QR ኮድ ስካነር', 'QR Code Scanner'), `
       <video id="koraQrVid" class="qr-video" autoplay playsinline muted></video>
@@ -729,20 +1079,17 @@
     if (!s) return;
     K.ui?.closeModal();
 
-    // 1. Shelf Item QR: KORA-ITEM|<id>|<zone>
     if (s.startsWith('KORA-ITEM|')) {
       const [, itemId, zone] = s.split('|');
       const it = K.state.inventory.find((x) => K.sameId(x.id, itemId));
       if (it) { KoraAdmin?.openItemModal(it.id); return; }
       if (zone) raw = zone;
     }
-    // 2. Gate Pass QR: KORA|<passNo>|<docNo>|<passCode>
     if (s.startsWith('KORA|')) {
       const [, passNo] = s.split('|');
       const gp = (K.state.gatePasses || []).find((g) => g.passNo === passNo && g.status === 'ISSUED');
       if (gp) { openVerifyGatePassModal(gp.id); return; }
     }
-    // 3. Bin code (normalize A-1 -> A-01)
     const up = s.toUpperCase();
     const m = up.match(/^([A-Z0-9]+)-(\d+)$/);
     const normCode = m ? `${m[1]}-${String(parseInt(m[2], 10)).padStart(2, '0')}` : up;
@@ -807,11 +1154,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 5. Industrial Tally Engine (Coca-Grade Safe Focus UX — Zero Danger Zone!)
-  //    • No 3-tab clutter: Single Smart Capsule + ×Carry pill
-  //    • No auto-created empty tickets: Defaults straight to Free Count
-  //    • Action Row (Undo, Odd, 1s Hold-Clear, Commit) SAFELY AT TOP above stage
-  //    • Isolated Bottom Trigger far from nav/delete buttons (Bottom Nav hidden!)
+  // 5. Industrial Tally Engine (Smart Focus Workspace — Zero Danger Zone)
   // ---------------------------------------------------------------------------
   let undoTallyBuf = null;
   let cadenceTimerId = null;
@@ -984,7 +1327,6 @@
     const pendingTkCnt = (K.state.tally.tickets || []).length;
     const pendingTkBadge = pendingTkCnt > 0 ? `<span class="t-cap-tk-pill">${K.ico('truck', 'ic-xs')}<span>${pendingTkCnt}</span></span>` : '';
 
-    // 1. Single Smart Capsule Bar + ×Carry Pill (Matches Coca 24759.jpg!)
     let capHtml = '';
     const multBtn = `<button type="button" class="t-cap-mult" onclick="KoraOps.openCarryModal()">×${K.fmtNum(carry)} ▾</button>`;
     if (sub === 'tickets' && ctx.ticket) {
@@ -1022,7 +1364,6 @@
         ${multBtn}`;
     }
 
-    // 2. Safe Top Action Row (FAR AWAY from bottom trigger danger zone!)
     const commitReady = cnt > 0 && (!ctx.hardStop || ctx.target <= 0 || cnt >= ctx.target);
     const commitBtnHtml = sub === 'tickets'
       ? `${K.ico('check', 'ic-xs')}<span>${K.esc(K.L('ቀጥታ መዝግብ', 'Post Directly'))}</span>`
@@ -1030,7 +1371,6 @@
         ? `${K.ico('zap', 'ic-xs')}<span>${K.esc(K.t('submitAudit'))}</span>`
         : `${K.ico('send', 'ic-xs')}<span>${K.esc(K.L('ወደ መመዝገቢያ', 'Save / Send'))}</span>`);
 
-    // 3. Smart Alert Banner
     let alertHtml = '';
     if (ctx.isAudit && cnt > 0) {
       const d = K.round4(cnt - ctx.target);
@@ -1045,7 +1385,6 @@
       alertHtml = `<div class="alert-box warn">${K.esc(K.L(`የመጨረሻ ${remLoadsCeil} ሸክም (${K.fmtNum(rem)} ፍሬ) ብቻ ቀረ`, `Final ${remLoadsCeil} loads (${K.fmtNum(rem)}) left`))}</div>`;
     }
 
-    // 4. Visual Area (Modern 10-Batch Dots OR Classic 5-per-Row Tally Marks)
     const breakdownHtml = buildBreakdownHtml(ctx.strokes, carry);
     let visualHtml = '';
     if (cfg.visualMode === 'TALLY5') {
@@ -1092,7 +1431,6 @@
         <div class="dot-ring">${dots}</div>`;
     }
 
-    // 5. Isolated Safe Bottom Trigger Area (No nav, no delete, no undo anywhere near thumb!)
     const effAdd = oddFinish > 0 ? oddFinish : carry;
     let triggerHtml = '';
     if (doneLock) {
@@ -1158,7 +1496,6 @@
     }
   }
 
-  // 1-Second Hold-to-Clear with visual fill + Undo Toast (Prevents accidental wipes!)
   function bindClearHold() {
     const btn = document.getElementById('btnKoraClearHold');
     const fill = document.getElementById('koraClearFill');
@@ -1224,7 +1561,6 @@
     });
   }
 
-  // Unified Capsule Modal (Matches Coca 24761.jpg!)
   function openCapsuleModal() {
     K.vib(14);
     const ctx = getTallyCtx();
@@ -1297,7 +1633,6 @@
       return;
     }
 
-    // Free Count Modal (Matches 24761.jpg!)
     const f = K.state.tally.free;
     K.ui?.openModal(K.L('የቆጠራ ዘዴ እና ነጻ ቆጠራ', 'Tally Mode & Free Count'), `
       ${switcher}
@@ -1451,7 +1786,7 @@
       if (K.isDateLocked(br, today)) { K.ui?.toast(K.t('errPeriodLocked'), 'err'); return; }
 
       const resQ = K.getReservedQty(it.id, br);
-      if (counted < resQ) { K.ui?.toast(`${K.t('errStock')} (🔒${K.fmtNum(resQ)})`, 'err'); return; }
+      if (counted < resQ) { K.ui?.toast(`${K.t('errStock')} (${K.L('የተያዘ', 'Res')}:${K.fmtNum(resQ)})`, 'err'); return; }
 
       if (K.hasPerm('approve')) {
         if (!it.branchStock) it.branchStock = {};
@@ -1509,16 +1844,133 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 6. Dispatch, Gate Pass, Live Map (with Leaflet Cleanup!) & Fleet CRUD
+  // 6. Transport 2.0 (OSRM Routing, Alternatives, Pin Picker, Digital Signature POD)
   // ---------------------------------------------------------------------------
   function destroyLeafletMap() {
-    if (leafletMap) {
-      try { leafletMap.remove(); } catch {}
-      leafletMap = null;
+    if (leafletMap) { try { leafletMap.remove(); } catch {} leafletMap = null; routeLayerGroup = null; }
+  }
+
+  function destroyPickerMap() {
+    if (pickerMap) { try { pickerMap.remove(); } catch {} pickerMap = null; }
+  }
+
+  function haversineKm(lat1, lng1, lat2, lng2) {
+    const R = 6371;
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLng = (lng2 - lng1) * Math.PI / 180;
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  function healDispatchOrders() {
+    const br0 = K.state.branches?.[0];
+    const baseLat = br0?.lat || 8.9125, baseLng = br0?.lng || 38.7652;
+    if (!K.state.cfg.mapLayer) K.state.cfg.mapLayer = 'street';
+    let dirty = false;
+
+    (K.state.dispatchOrders || []).forEach((o, i) => {
+      if (o.driver && String(o.driver).trim() && (!o.status || o.status === 'open')) {
+        o.status = 'assigned'; dirty = true;
+      }
+      if (!o.pickupLat || !o.pickupLng) {
+        const pb = (K.state.branches || []).find((b) => b.name === o.pickup);
+        o.pickupLat = pb?.lat || baseLat; o.pickupLng = pb?.lng || baseLng; dirty = true;
+      }
+      if (!o.dropLat || !o.dropLng) {
+        const z = PRESET_ZONES.find((p) => String(o.dropoff || '').includes(p.name.split(' ')[0])) || PRESET_ZONES[i % PRESET_ZONES.length];
+        o.dropLat = z.lat; o.dropLng = z.lng; dirty = true;
+      }
+      if (o.fuelCost === undefined) { o.fuelCost = 0; dirty = true; }
+      if (o.driverCost === undefined) { o.driverCost = 0; dirty = true; }
+      if (!o.otp) { o.otp = String(1000 + Math.floor(Math.random() * 9000)); dirty = true; }
+    });
+    if (dirty) K.saveState();
+  }
+
+  function stageMeta(statusKey) {
+    return DISPATCH_STAGES.find((s) => s.k === statusKey) || DISPATCH_STAGES[0];
+  }
+
+  async function fetchRoadRoutes(pLat, pLng, dLat, dLng) {
+    const url = `https://router.project-osrm.org/route/v1/driving/${pLng},${pLat};${dLng},${dLat}?overview=full&geometries=geojson&alternatives=true`;
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 5500);
+      const res = await fetch(url, { signal: ctrl.signal });
+      clearTimeout(t);
+      if (!res.ok) throw new Error('OSRM_' + res.status);
+      const data = await res.json();
+      if (data && Array.isArray(data.routes) && data.routes.length > 0) {
+        return data.routes.slice(0, 3).map((r, idx) => ({
+          idx, isRealRoad: true,
+          km: Number((r.distance / 1000).toFixed(1)),
+          min: Math.max(3, Math.round(r.duration / 60)),
+          latlngs: r.geometry.coordinates.map(([lng, lat]) => [lat, lng])
+        }));
+      }
+    } catch {}
+    const estKm = Number((haversineKm(pLat, pLng, dLat, dLng) * 1.28).toFixed(1));
+    return [{
+      idx: 0, isRealRoad: false, km: estKm,
+      min: Math.max(5, Math.round((estKm / 26) * 60)),
+      latlngs: [[pLat, pLng], [dLat, dLng]]
+    }];
+  }
+
+  function makeCapsuleIcon(Lf, html) {
+    return Lf.divIcon({ className: 'kops-pin-wrap', html, iconSize: [0, 0], iconAnchor: [0, 0] });
+  }
+
+  function drawRoutesOnMap(Lf, ord) {
+    if (!leafletMap || !routeLayerGroup) return;
+    routeLayerGroup.clearLayers();
+    const bounds = [];
+
+    cachedRoutes.forEach((rt, idx) => {
+      const isSel = idx === selectedRouteIdx;
+      const line = Lf.polyline(rt.latlngs, {
+        color: isSel ? '#14b8a6' : '#64748b',
+        weight: isSel ? 5 : 3.5,
+        opacity: isSel ? 0.95 : 0.55,
+        dashArray: rt.isRealRoad ? (isSel ? null : '6 6') : '8 6'
+      }).addTo(routeLayerGroup);
+      line.on('click', () => KoraOps.selectMapRoute(idx));
+      if (isSel) {
+        rt.latlngs.forEach((pt) => bounds.push(pt));
+        if (ord) { ord.roadKm = rt.km; ord.roadMin = rt.min; }
+      }
+    });
+
+    if (ord) {
+      const dropIco = makeCapsuleIcon(Lf, `<div class="kops-pin-dot drop"></div><div class="kops-pin-pill drop">${K.esc(ord.dropoff)}</div>`);
+      Lf.marker([ord.dropLat, ord.dropLng], { icon: dropIco }).addTo(routeLayerGroup);
+      bounds.push([ord.dropLat, ord.dropLng]);
     }
+
+    const cur = cachedRoutes[selectedRouteIdx];
+    const kmEl = document.getElementById('kopsKmVal');
+    const etaEl = document.getElementById('kopsEtaVal');
+    const altEl = document.getElementById('kopsAltBar');
+    if (cur) {
+      if (kmEl) kmEl.textContent = `${cur.km} ${K.L('ኪ.ሜ', 'km')}`;
+      if (etaEl) etaEl.textContent = `~${cur.min} ${K.L('ደቂቃ', 'min')}`;
+    }
+    if (altEl) {
+      if (cachedRoutes.length > 1) {
+        altEl.innerHTML = cachedRoutes.map((rt, i) => `
+          <button type="button" class="kops-alt-chip ${i === selectedRouteIdx ? 'on' : ''}" onclick="KoraOps.selectMapRoute(${i})">
+            ${K.esc(K.L(`መንገድ ${i + 1}`, `Route ${i + 1}`))} · <b>${rt.km} ${K.esc(K.L('ኪ.ሜ', 'km'))}</b> (${rt.min}${K.esc(K.L('ደ', 'm'))})
+          </button>`).join('');
+      } else if (cur) {
+        altEl.innerHTML = `<span class="kops-alt-chip on">${K.esc(cur.isRealRoad ? K.L('✓ ዋናው የአስፋልት መንገድ', '✓ Road Route') : K.L('ኦፍላይን ግምታዊ መስመር', 'Offline Estimate'))} · ${cur.km} ${K.esc(K.L('ኪ.ሜ', 'km'))}</span>`;
+      }
+    }
+    if (bounds.length >= 2) leafletMap.fitBounds(bounds, { padding: [36, 36] });
   }
 
   function renderDispatch(sub, root) {
+    ensureOpsCss();
+    healDispatchOrders();
     if (sub !== 'map') destroyLeafletMap();
     const br = K.state.branchScope;
     const q = (document.getElementById('globalSearch')?.value || '').trim().toLowerCase();
@@ -1526,6 +1978,7 @@
     if (sub === 'gatepass') {
       const list = (K.state.gatePasses || []).filter((g) => (br === 'all' || g.branch === br) && (!q || `${g.passNo} ${g.docNo} ${g.party} ${g.plate || ''}`.toLowerCase().includes(q)));
       const showCode = K.isOwner() || K.hasPerm('sellPrice');
+      const gpLbl = (st) => st === 'EXITED' ? K.L('ወጥቷል', 'Exited') : (st === 'VOIDED' ? K.t('voidWord') : K.L('የተሰጠ', 'Issued'));
       root.innerHTML = `
         <div class="card-row">
           <b>${K.esc(K.t('sGatePass'))} (${list.length})</b>
@@ -1536,13 +1989,13 @@
             <div class="card" style="${g.status === 'VOIDED' ? 'opacity:0.55;' : ''}">
               <div class="card-row">
                 <b class="mono" style="color:var(--teal);">${K.esc(g.passNo)}</b>
-                <span class="pill ${g.status === 'EXITED' ? 'emerald' : (g.status === 'VOIDED' ? 'rose' : 'amber')}">${K.esc(g.status)}</span>
+                <span class="pill ${g.status === 'EXITED' ? 'emerald' : (g.status === 'VOIDED' ? 'rose' : 'amber')}">${K.esc(gpLbl(g.status))}</span>
               </div>
               <b>${K.esc(g.party)} · ${K.esc(g.branch)}</b>
               <div class="muted-sm">${(g.items || []).map((i) => `${K.esc(i.name)} (${K.fmtNum(i.qty)})`).join('፣ ')}</div>
               <div class="card-row muted-sm">
                 <span>${K.esc(g.driver || '-')} / ${K.esc(g.plate || '-')} · ${K.esc(K.fmtDateDisplay(g.date))}</span>
-                ${showCode && g.status === 'ISSUED' ? `<span class="pill primary mono">PIN: ${K.esc(g.passCode)}</span>` : ''}
+                ${showCode && g.status === 'ISSUED' ? `<span class="pill primary mono">${K.esc(K.L('ኮድ', 'PIN'))}: ${K.esc(g.passCode)}</span>` : ''}
               </div>
               ${g.status === 'ISSUED' ? `<button type="button" class="btn emerald sm" onclick="KoraOps.openVerifyGatePassModal('${K.escJs(g.id)}')">${K.esc(K.L('መውጫ አረጋግጥ', 'Verify Exit'))}</button>` : ''}
             </div>`).join('') || `<div class="card" style="text-align:center;color:var(--muted);">${K.esc(K.t('noData'))}</div>`}
@@ -1575,33 +2028,88 @@
     }
 
     if (sub === 'map') {
-      root.innerHTML = `<div class="card" style="padding:0;overflow:hidden;"><div id="koraLiveMap" style="height:64vh;min-height:320px;width:100%;"></div></div>`;
-      mountLeafletMap();
+      const activeOrders = (K.state.dispatchOrders || []).filter((o) => o.status !== 'delivered');
+      let activeOrd = activeOrders.find((o) => K.sameId(o.id, selectedOrderId)) || activeOrders[0] || null;
+      if (activeOrd) selectedOrderId = activeOrd.id;
+      const layer = K.state.cfg.mapLayer || 'street';
+      const estKm = activeOrd ? (activeOrd.roadKm || Number((haversineKm(activeOrd.pickupLat, activeOrd.pickupLng, activeOrd.dropLat, activeOrd.dropLng) * 1.28).toFixed(1))) : 0;
+      const estMin = activeOrd ? (activeOrd.roadMin || Math.max(5, Math.round((estKm / 26) * 60))) : 0;
+
+      root.innerHTML = `
+        <div class="card-row">
+          <div class="seg" style="flex:1;">
+            <button type="button" class="seg-btn ${layer === 'street' ? 'teal' : ''}" onclick="KoraOps.setMapLayer('street')">${K.esc(K.L('መንገድ', 'Street'))}</button>
+            <button type="button" class="seg-btn ${layer === 'sat' ? 'teal' : ''}" onclick="KoraOps.setMapLayer('sat')">${K.esc(K.L('ሳተላይት', 'Satellite'))}</button>
+            <button type="button" class="seg-btn ${layer === 'dark' ? 'teal' : ''}" onclick="KoraOps.setMapLayer('dark')">${K.esc(K.L('ጨለማ', 'Dark'))}</button>
+          </div>
+          <button type="button" class="btn teal sm" onclick="KoraOps.shareMyGps()">${K.ico('pin', 'ic-xs')}<span>${K.esc(K.L('የእኔ ቦታ', 'GPS'))}</span></button>
+        </div>
+        ${activeOrders.length ? `
+          <select class="sel sm" onchange="KoraOps.switchMapOrder(this.value)">
+            ${activeOrders.map((o) => `<option value="${K.esc(o.id)}" ${activeOrd && K.sameId(o.id, activeOrd.id) ? 'selected' : ''}>${K.esc(o.orderNo)} · ${K.esc(o.pickup)} ➔ ${K.esc(o.dropoff)} (${K.esc(o.driver || K.L('ሹፌር የለም', 'Unassigned'))})</option>`).join('')}
+          </select>
+          <div class="grid-3">
+            <div class="kpi"><span class="kpi-lbl">${K.esc(K.L('ንቁ ጉዞ', 'Active'))}</span><span class="kpi-val sm">${K.esc(activeOrd.orderNo)}</span></div>
+            <div class="kpi teal"><span class="kpi-lbl">${K.esc(K.L('ርቀት', 'Distance'))}</span><span id="kopsKmVal" class="kpi-val sm">${estKm} ${K.esc(K.L('ኪ.ሜ', 'km'))}</span></div>
+            <div class="kpi emerald"><span class="kpi-lbl">${K.esc(K.L('ግምት ሰዓት', 'ETA'))}</span><span id="kopsEtaVal" class="kpi-val sm">~${estMin} ${K.esc(K.L('ደቂቃ', 'min'))}</span></div>
+          </div>
+          <div id="kopsAltBar" class="kops-alt-bar"><span class="kops-alt-chip">${K.esc(K.L('የመንገድ አማራጮችን በማስላት ላይ...', 'Calculating routes...'))}</span></div>
+        ` : ''}
+        <div class="card" style="padding:0;overflow:hidden;"><div id="koraLiveMap" style="height:52vh;min-height:300px;width:100%;"></div></div>
+        ${activeOrd ? `
+          <div class="card-row">
+            <span class="muted-sm">${K.ico('pin', 'ic-xs')} ${K.esc(activeOrd.pickup)} ➔ ${K.esc(activeOrd.dropoff)}</span>
+            <a class="btn primary sm" style="text-decoration:none;" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=${activeOrd.pickupLat}%2C${activeOrd.pickupLng}%3B${activeOrd.dropLat}%2C${activeOrd.dropLng}">${K.ico('send', 'ic-xs')}<span>${K.esc(K.L('የመንገድ አቅጣጫ', 'Directions'))}</span></a>
+          </div>` : ''}`;
+
+      mountLeafletMap(activeOrd);
       return;
     }
 
-    // Orders Tab (Searchable!)
     const list = (K.state.dispatchOrders || []).filter((o) => !q || `${o.orderNo} ${o.item} ${o.pickup} ${o.dropoff} ${o.driver || ''}`.toLowerCase().includes(q));
+    const totalRev = list.reduce((a, o) => a + Number(o.fee || 0), 0);
+    const totalCost = list.reduce((a, o) => a + Number(o.fuelCost || 0) + Number(o.driverCost || 0), 0);
+
     root.innerHTML = `
+      <div class="grid-2">
+        <div class="kpi"><span class="kpi-lbl">${K.esc(K.t('sOrders'))}</span><span class="kpi-val sm">${list.length}</span></div>
+        <div class="kpi emerald"><span class="kpi-lbl">${K.esc(K.L('የጉዞ የተጣራ ትርፍ', 'Net Trip Profit'))}</span><span class="kpi-val sm">${K.esc(K.fmtMoney(totalRev - totalCost))}</span></div>
+      </div>
       <div class="card-row">
-        <button type="button" class="btn teal sm" onclick="KoraOps.openNewOrderModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.L('አዲስ ትዕዛዝ', 'New Order'))}</span></button>
-        <span class="pill">${list.length}</span>
+        <button type="button" class="btn teal sm" onclick="KoraOps.openNewOrderModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.L('አዲስ የማጓጓዣ ትዕዛዝ', 'New Order'))}</span></button>
+        <span class="pill">${list.filter((o) => o.status !== 'delivered').length} ${K.esc(K.L('ክፍት', 'Active'))}</span>
       </div>
       <div class="cards-grid">
-        ${list.map((o) => `
-          <div class="card">
-            <div class="card-row">
-              <b class="mono" style="color:var(--primary);">${K.esc(o.orderNo)}</b>
-              <span class="pill ${o.status === 'delivered' ? 'emerald' : (o.status === 'open' ? 'amber' : 'teal')}">${K.esc(o.status)}</span>
-            </div>
-            <b>${K.esc(o.item)} (${K.esc(o.qty)})</b>
-            <div class="muted-sm">${K.esc(o.pickup)} ➔ ${K.esc(o.dropoff)}</div>
-            <div class="muted-sm">${K.esc(o.driver || K.L('ሹፌር አልተመደበም', 'Unassigned'))} ${o.plate ? `· ${K.esc(o.plate)}` : ''} · ${K.esc(K.fmtMoney(o.fee || 0))}</div>
-            <div style="display:flex;gap:5px;flex-wrap:wrap;">
-              ${o.status === 'open' ? `<button type="button" class="btn primary sm" onclick="KoraOps.openAssignDriver('${K.escJs(o.id)}')">${K.esc(K.L('ሹፌር መድብ', 'Assign'))}</button>` : ''}
-              ${o.status !== 'open' && o.status !== 'delivered' ? `<button type="button" class="btn emerald sm" onclick="KoraOps.openPodModal('${K.escJs(o.id)}')">${K.esc(K.L('ርክክብ (POD)', 'Confirm POD'))}</button>` : ''}
-            </div>
-          </div>`).join('') || `<div class="card" style="text-align:center;color:var(--muted);">${K.esc(K.t('noData'))}</div>`}
+        ${list.map((o) => {
+          const stIdx = Math.max(0, DISPATCH_STAGES.findIndex((s) => s.k === o.status));
+          const st = stageMeta(o.status);
+          const nextSt = DISPATCH_STAGES[stIdx + 1];
+          const km = o.roadKm ? Number(o.roadKm).toFixed(1) : (haversineKm(o.pickupLat, o.pickupLng, o.dropLat, o.dropLng) * 1.28).toFixed(1);
+          const net = Number(o.fee || 0) - Number(o.fuelCost || 0) - Number(o.driverCost || 0);
+          return `
+            <div class="card" style="${o.status === 'delivered' ? 'opacity:0.72;' : ''}">
+              <div class="card-row">
+                <b class="mono" style="color:var(--teal);">${K.esc(o.orderNo)}</b>
+                <span class="pill ${st.cls}">${K.esc(K.L(st.am, st.en))}</span>
+              </div>
+              <b>${K.esc(o.item)} · ${K.esc(o.qty)}</b>
+              <div class="muted-sm">${K.ico('pin', 'ic-xs')} ${K.esc(o.pickup)} ➔ ${K.esc(o.dropoff)} · <b>${km} ${K.esc(K.L('ኪ.ሜ', 'km'))}</b></div>
+              <div class="kops-steps">${DISPATCH_STAGES.map((_, i) => `<div class="kops-step-bar ${i <= stIdx ? 'on' : ''}"></div>`).join('')}</div>
+              <div class="card-row muted-sm">
+                <span>${K.ico('truck', 'ic-xs')} ${K.esc(o.driver || K.L('ሹፌር አልተመደበም', 'Unassigned'))}${o.plate ? ` (${K.esc(o.plate)})` : ''}</span>
+                <b class="mono" style="color:${net >= 0 ? 'var(--emerald)' : 'var(--rose)'};">${K.esc(K.fmtMoney(o.fee || 0))}</b>
+              </div>
+              ${o.status !== 'delivered' && o.otp ? `<div class="pill amber" style="width:fit-content;">${K.esc(K.L('የርክክብ ኮድ', 'Delivery Code'))}: <b class="mono">${K.esc(o.otp)}</b></div>` : ''}
+              ${o.status === 'delivered' && o.podSigRef ? `<div class="muted-sm" style="color:var(--emerald);">✓ ${K.esc(K.L('በደንበኛ ፊርማ ተረጋግጧል', 'Signed by customer'))}</div>` : ''}
+              <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                ${o.status === 'open' ? `<button type="button" class="btn primary sm" style="flex:1;" onclick="KoraOps.openAssignDriver('${K.escJs(o.id)}')">${K.esc(K.L('ሹፌር መድብ', 'Assign'))}</button>` : ''}
+                ${nextSt && o.status !== 'open' && nextSt.k !== 'delivered' ? `<button type="button" class="btn teal sm" style="flex:1;" onclick="KoraOps.advanceOrderStage('${K.escJs(o.id)}','${nextSt.k}')">➔ ${K.esc(K.L(nextSt.am, nextSt.en))}</button>` : ''}
+                ${o.status !== 'open' && o.status !== 'delivered' ? `<button type="button" class="btn emerald sm" style="flex:1;" onclick="KoraOps.openPodModal('${K.escJs(o.id)}')">${K.ico('check', 'ic-xs')}<span>${K.esc(K.L('ርክክብ አረጋግጥ', 'Confirm Delivery'))}</span></button>` : ''}
+                <button type="button" class="btn muted sm" onclick="KoraOps.openOrderOnMap('${K.escJs(o.id)}')" title="${K.esc(K.L('በካርታ እይ', 'View Map'))}">${K.ico('map', 'ic-xs')}</button>
+                <button type="button" class="btn muted sm" onclick="KoraOps.openOrderCostModal('${K.escJs(o.id)}')" title="${K.esc(K.L('የጉዞ ወጪ', 'Trip Cost'))}">${K.ico('expense', 'ic-xs')}</button>
+              </div>
+            </div>`;
+        }).join('') || `<div class="card" style="text-align:center;color:var(--muted);">${K.esc(K.t('noData'))}</div>`}
       </div>`;
   }
 
@@ -1631,18 +2139,49 @@
   }
 
   function openNewOrderModal() {
+    ensureOpsCss();
+    pickerCoords = { lat: PRESET_ZONES[0].lat, lng: PRESET_ZONES[0].lng };
     K.ui?.openModal(K.L('አዲስ የማጓጓዣ ትዕዛዝ', 'New Delivery Order'), `
       <div class="sub-card">
-        <input id="ordItem" class="inp sm" placeholder="${K.esc(K.L('ዕቃ', 'Item'))}">
+        <input id="ordItem" class="inp sm" placeholder="${K.esc(K.L('የዕቃ ዝርዝር', 'Item description'))}">
         <div class="grid-2">
           <input id="ordQty" class="inp sm" value="1" placeholder="${K.esc(K.t('qty'))}">
           <input id="ordFee" type="number" min="0" class="inp sm mono" value="0" placeholder="${K.esc(K.t('transportCost'))}">
         </div>
-        <select id="ordPick" class="sel sm">${K.state.branches.map((b) => `<option value="${K.esc(b.name)}">${K.esc(b.name)}</option>`).join('')}</select>
-        <input id="ordDrop" class="inp sm" placeholder="${K.esc(K.t('dropoff'))}">
+        <div class="grid-2">
+          <div>
+            <label class="lbl">${K.esc(K.L('መነሻ መጋዘን', 'Pickup'))}</label>
+            <select id="ordPick" class="sel sm">${K.state.branches.map((b) => `<option value="${K.esc(b.name)}">${K.esc(b.name)}</option>`).join('')}</select>
+          </div>
+          <div>
+            <label class="lbl">${K.esc(K.L('ፈጣን መድረሻ', 'Quick Area'))}</label>
+            <select id="ordZone" class="sel sm" onchange="KoraOps.pickPresetZone(Number(this.value))">${PRESET_ZONES.map((z, i) => `<option value="${i}">${K.esc(z.name)}</option>`).join('')}</select>
+          </div>
+        </div>
+        <label class="lbl">${K.esc(K.L('መድረሻ አድራሻ (ወይም ከታች ካርታው ላይ ይንኩ)', 'Dropoff Address (or tap map below)'))}</label>
+        <input id="ordDrop" class="inp sm" value="${K.esc(PRESET_ZONES[0].name)}" placeholder="${K.esc(K.t('dropoff'))}">
+        <div id="koraPickerMap" class="kops-picker-map"></div>
+        <div id="ordCoordLbl" class="muted-sm mono">${pickerCoords.lat}, ${pickerCoords.lng}</div>
       </div>`, `
-      <button type="button" class="btn muted" onclick="Kora.ui.closeModal()">${K.esc(K.t('cancel'))}</button>
+      <button type="button" class="btn muted" onclick="KoraOps.destroyPickerMap();Kora.ui.closeModal();">${K.esc(K.t('cancel'))}</button>
       <button type="button" class="btn teal" onclick="KoraOps.saveNewOrder()">${K.esc(K.t('save'))}</button>`);
+
+    setTimeout(async () => {
+      const Lf = await ensureLeaflet();
+      const el = document.getElementById('koraPickerMap');
+      if (!Lf || !el) return;
+      destroyPickerMap();
+      pickerMap = Lf.map(el, { zoomControl: false, attributionControl: false }).setView([pickerCoords.lat, pickerCoords.lng], 12);
+      Lf.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18 }).addTo(pickerMap);
+      const pin = Lf.circleMarker([pickerCoords.lat, pickerCoords.lng], { radius: 8, color: '#f59e0b', fillColor: '#f59e0b', fillOpacity: 0.9 }).addTo(pickerMap);
+      pickerMap._pin = pin;
+      pickerMap.on('click', (ev) => {
+        pickerCoords = { lat: Number(ev.latlng.lat.toFixed(5)), lng: Number(ev.latlng.lng.toFixed(5)) };
+        pin.setLatLng([pickerCoords.lat, pickerCoords.lng]);
+        const lbl = document.getElementById('ordCoordLbl');
+        if (lbl) lbl.textContent = `${pickerCoords.lat}, ${pickerCoords.lng}`;
+      });
+    }, 80);
   }
 
   function saveNewOrder() {
@@ -1652,13 +2191,17 @@
     const pick = document.getElementById('ordPick')?.value || K.state.branches[0]?.name || '-';
     const brObj = K.state.branches.find((b) => b.name === pick) || K.state.branches[0];
     const orderNo = K.nextDocSeq('DSP');
-    K.state.dispatchOrders.unshift({
+    const ord = {
       id: 'dsp_' + Date.now(), orderNo, item, qty: (document.getElementById('ordQty')?.value || '1').trim(),
       pickup: pick, dropoff: drop, fee: Math.max(0, Number(document.getElementById('ordFee')?.value || 0)),
+      fuelCost: 0, driverCost: 0,
       pickupLat: brObj?.lat || 8.9125, pickupLng: brObj?.lng || 38.7652,
-      dropLat: (brObj?.lat || 8.985) + 0.015, dropLng: (brObj?.lng || 38.765) + 0.015,
+      dropLat: pickerCoords.lat, dropLng: pickerCoords.lng,
       status: 'open', driver: '', plate: '', otp: String(1000 + Math.floor(Math.random() * 9000)), date: K.todayEatIso()
-    });
+    };
+    K.state.dispatchOrders.unshift(ord);
+    selectedOrderId = ord.id;
+    destroyPickerMap();
     K.logAudit('DISPATCH_NEW', orderNo, `${item} (${pick} ➔ ${drop})`);
     K.saveState(); K.ui?.closeModal(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
@@ -1675,24 +2218,56 @@
     const o = K.state.dispatchOrders.find((x) => K.sameId(x.id, ordId));
     const f = K.state.fleet.find((x) => K.sameId(x.id, document.getElementById('selDrvF')?.value));
     if (!o || !f) return;
-    o.driver = f.driver; o.plate = f.plate; o.status = 'in_transit';
+    o.driver = f.driver; o.plate = f.plate; o.status = 'assigned';
     K.logAudit('DISPATCH_ASSIGN', o.orderNo, f.driver);
     K.saveState(); K.ui?.closeModal(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
+  }
+
+  function openOrderCostModal(ordId) {
+    const o = K.state.dispatchOrders.find((x) => K.sameId(x.id, ordId));
+    if (!o) return;
+    K.ui?.openModal(`${K.L('የጉዞ ወጪ', 'Trip Costs')} · ${o.orderNo}`, `
+      <div class="sub-card">
+        <div class="grid-2">
+          <div><label class="lbl">${K.esc(K.L('የነዳጅ ወጪ', 'Fuel Cost'))}</label><input id="ocFuel" type="number" min="0" class="inp sm mono" value="${o.fuelCost || 0}"></div>
+          <div><label class="lbl">${K.esc(K.L('የሹፌር አበል', 'Driver Cost'))}</label><input id="ocDrv" type="number" min="0" class="inp sm mono" value="${o.driverCost || 0}"></div>
+        </div>
+        <label class="lbl">${K.esc(K.L('የማጓጓዣ ገቢ', 'Delivery Fee'))}</label>
+        <input id="ocFee" type="number" min="0" class="inp sm mono" value="${o.fee || 0}">
+      </div>`, `
+      <button type="button" class="btn muted" onclick="Kora.ui.closeModal()">${K.esc(K.t('cancel'))}</button>
+      <button type="button" class="btn teal" onclick="KoraOps.saveOrderCost('${K.escJs(o.id)}')">${K.esc(K.t('save'))}</button>`);
+  }
+
+  function saveOrderCost(ordId) {
+    const o = K.state.dispatchOrders.find((x) => K.sameId(x.id, ordId));
+    if (!o) return;
+    o.fuelCost = Math.max(0, Number(document.getElementById('ocFuel')?.value || 0));
+    o.driverCost = Math.max(0, Number(document.getElementById('ocDrv')?.value || 0));
+    o.fee = Math.max(0, Number(document.getElementById('ocFee')?.value || 0));
+    K.logAudit('DISPATCH_COST', o.orderNo, `Fee:${o.fee} Cost:${o.fuelCost + o.driverCost}`);
+    K.saveState(); K.ui?.closeModal(); K.ui?.renderView(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
 
   function openPodModal(ordId) {
     const o = K.state.dispatchOrders.find((x) => K.sameId(x.id, ordId));
     if (!o) return;
     podPhotoDraft = '';
-    K.ui?.openModal(`${K.L('የርክክብ ማረጋገጫ (POD)', 'Confirm Delivery')} · ${o.orderNo}`, `
+    K.ui?.openModal(`${K.L('የርክክብ ማረጋገጫ', 'Confirm Delivery')} · ${o.orderNo}`, `
       <div class="sub-card">
         <b>${K.esc(o.item)} ➔ ${K.esc(o.dropoff)}</b>
-        <label class="lbl">${K.esc(K.L('የተቀባይ 4-አሃዝ OTP ኮድ', '4-Digit Handover OTP'))}</label>
+        <label class="lbl">${K.esc(K.L('የተቀባይ ባለ 4 አሃዝ የርክክብ ኮድ', '4-Digit Delivery Code'))}</label>
         <input id="podOtp" type="tel" inputmode="numeric" maxlength="4" class="inp mono" style="height:44px;font-size:20px;text-align:center;letter-spacing:6px;">
-        <label class="btn muted sm">${K.ico('camera', 'ic-xs')}<span>${K.esc(K.L('የርክክብ ፎቶ', 'Delivery Photo'))}</span><input type="file" accept="image/*" capture="environment" style="display:none;" onchange="KoraOps.onPodPhoto(this)"></label>
+        <div class="card-row" style="margin-top:4px;">
+          <span class="lbl" style="margin:0;">${K.esc(K.L('የተረካቢ ፊርማ', 'Customer Signature'))}</span>
+          <button type="button" class="btn ghost sm" style="height:24px;min-height:24px;" onclick="Kora.ui.clearSig('podSigPad')">${K.esc(K.t('clear'))}</button>
+        </div>
+        <canvas id="podSigPad" class="sig-pad"></canvas>
+        <label class="btn muted sm" style="margin-top:4px;">${K.ico('camera', 'ic-xs')}<span>${K.esc(K.L('የርክክብ ፎቶ (አማራጭ)', 'Delivery Photo (optional)'))}</span><input type="file" accept="image/*" capture="environment" style="display:none;" onchange="KoraOps.onPodPhoto(this)"></label>
       </div>`, `
       <button type="button" class="btn muted" onclick="Kora.ui.closeModal()">${K.esc(K.t('cancel'))}</button>
       <button type="button" class="btn emerald" onclick="KoraOps.confirmPod('${K.escJs(o.id)}')">${K.esc(K.t('confirm'))}</button>`);
+    setTimeout(() => K.ui?.initSigPad('podSigPad'), 60);
   }
 
   function confirmPod(ordId) {
@@ -1700,9 +2275,12 @@
     const otp = (document.getElementById('podOtp')?.value || '').trim();
     if (!o || !otp || otp !== String(o.otp || '')) { K.ui?.toast(K.t('errPin'), 'err'); return; }
     o.status = 'delivered';
+    o.deliveredAt = `${K.fmtDateDisplay(K.todayEatIso())} ${K.nowEatTime()}`;
+    const sigData = K.ui?.readSig('podSigPad') || '';
+    if (sigData) o.podSigRef = K.storeAttachment(sigData);
     if (podPhotoDraft) o.podRef = K.storeAttachment(podPhotoDraft);
     podPhotoDraft = '';
-    K.logAudit('DISPATCH_DELIVERED', o.orderNo, o.dropoff);
+    K.logAudit('DISPATCH_DELIVERED', o.orderNo, `${o.dropoff}${o.podSigRef ? ' (SIGNED)' : ''}`);
     K.saveState(); K.ui?.closeModal(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
 
@@ -1738,9 +2316,12 @@
     if (global.L) return Promise.resolve(global.L);
     if (leafletLoading) return leafletLoading;
     leafletLoading = new Promise((resolve) => {
-      const css = document.createElement('link');
-      css.rel = 'stylesheet'; css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
-      document.head.appendChild(css);
+      if (!document.getElementById('koraLeafletCss')) {
+        const css = document.createElement('link');
+        css.id = 'koraLeafletCss'; css.rel = 'stylesheet';
+        css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+        document.head.appendChild(css);
+      }
       const sc = document.createElement('script');
       sc.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
       sc.onload = () => resolve(global.L || null);
@@ -1750,28 +2331,42 @@
     return leafletLoading;
   }
 
-  async function mountLeafletMap() {
+  async function mountLeafletMap(activeOrd) {
     const Lf = await ensureLeaflet();
     const el = document.getElementById('koraLiveMap');
     if (!Lf || !el) return;
     destroyLeafletMap();
-    leafletMap = Lf.map(el).setView([8.985, 38.765], 12);
-    Lf.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(leafletMap);
-    const pts = [];
+
+    leafletMap = Lf.map(el, { zoomControl: true, attributionControl: false }).setView([8.985, 38.765], 12);
+    const layer = K.state.cfg.mapLayer || 'street';
+    const tiles = {
+      street: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+      sat: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      dark: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
+    };
+    Lf.tileLayer(tiles[layer] || tiles.street, { maxZoom: 19 }).addTo(leafletMap);
+
     (K.state.branches || []).forEach((b) => {
-      if (b.lat && b.lng) { Lf.marker([b.lat, b.lng]).addTo(leafletMap).bindPopup(`<b>${K.esc(b.name)}</b>`); pts.push([b.lat, b.lng]); }
+      if (!b.lat || !b.lng) return;
+      const ico = makeCapsuleIcon(Lf, `<div class="kops-pin-dot"></div><div class="kops-pin-pill wh">${K.esc(b.name)}</div>`);
+      Lf.marker([b.lat, b.lng], { icon: ico }).addTo(leafletMap);
     });
-    (K.state.dispatchOrders || []).filter((o) => o.status !== 'delivered').forEach((o) => {
-      if (o.pickupLat && o.dropLat) {
-        Lf.polyline([[o.pickupLat, o.pickupLng], [o.dropLat, o.dropLng]], { color: '#14b8a6', weight: 4, dashArray: '8 6' }).addTo(leafletMap);
-        Lf.circleMarker([o.dropLat, o.dropLng], { radius: 7, color: '#f59e0b', fillOpacity: 0.85 }).addTo(leafletMap).bindPopup(`<b>${K.esc(o.orderNo)}</b><br>${K.esc(o.dropoff)}`);
-        pts.push([o.dropLat, o.dropLng]);
-      }
+
+    (K.state.fleet || []).forEach((f) => {
+      if (!f.lat || !f.lng) return;
+      const ico = makeCapsuleIcon(Lf, `<div class="kops-pin-pill truck ${f.online ? '' : 'off'}">${K.esc(f.driver)}</div>`);
+      Lf.marker([f.lat, f.lng], { icon: ico }).addTo(leafletMap).bindPopup(`<b>${K.esc(f.driver)}</b><br>${K.esc(f.plate || '-')}`);
     });
-    if (pts.length >= 2) leafletMap.fitBounds(pts, { padding: [30, 30] });
+
+    routeLayerGroup = Lf.layerGroup().addTo(leafletMap);
+    if (activeOrd) {
+      selectedRouteIdx = 0;
+      cachedRoutes = await fetchRoadRoutes(activeOrd.pickupLat, activeOrd.pickupLng, activeOrd.dropLat, activeOrd.dropLng);
+      drawRoutesOnMap(Lf, activeOrd);
+    }
   }
 
-  // Clicker keyboard shortcut (Guarded against open modals & inputs!)
+  // Clicker keyboard shortcut (Guarded against open modals & inputs)
   global.addEventListener('keydown', (e) => {
     if (!K.state.loggedIn || K.state.activeMainTab !== 'tally' || tallyPaused) return;
     if (document.getElementById('mainModal')?.classList.contains('open')) return;
@@ -1792,7 +2387,7 @@
     setFormField(k, v) { entryForm[k] = v; },
     async onSupplierPhoto(inp) {
       const f = inp?.files?.[0];
-      if (inp) inp.value = ''; // Allows re-selecting the same file!
+      if (inp) inp.value = '';
       if (!f) return;
       entryForm.photoData = await K.compressImageFile(f);
       K.ui?.renderView();
@@ -1800,6 +2395,10 @@
     clearSupplierPhoto() { entryForm.photoData = ''; K.ui?.renderView(); },
     openQuickQty, confirmQuickQty, submitEntry, finalizeSupplierIn,
     openReceiveTransferModal, confirmReceiveTransfer,
+    recalcBranchItemChain, toggleLedgerDocVoid, openEditDocModal, saveEditDoc,
+    hardDeleteLedgerDoc, openItemBinCard, buildFormattedTextReport,
+    openTextShareModal, copyTextAreaVal, shareTextAreaVal,
+
     sendBasketToTally() {
       if (!entryBasket.length) return;
       const br = getEntryBranch();
@@ -1840,7 +2439,7 @@
     onBinClick, openBinModal, saveBinAssign, removeBinItem, clearBin,
     openQrScanner, stopQrScanner, handleQrPayload, sendRiskAudit,
 
-    // Tally actions (Coca-Grade Focus UX)
+    // Tally actions
     syncTallyTopbar, openCapsuleModal, openCarryModal, openTallyHistoryModal,
     switchTallyMode(mode) {
       if (mode === 'tickets' && !(K.state.tally.tickets || []).length) mode = 'free';
@@ -2028,18 +2627,76 @@
     },
     stopCadenceTicker,
 
-    // Dispatch actions
+    // Dispatch & Transport 2.0 actions
     openVerifyGatePassModal, confirmGateExit,
-    openNewOrderModal, saveNewOrder, openAssignDriver, confirmAssign,
+    openNewOrderModal, saveNewOrder, destroyPickerMap,
+    pickPresetZone(idx) {
+      const z = PRESET_ZONES[idx]; if (!z) return;
+      pickerCoords = { lat: z.lat, lng: z.lng };
+      const inp = document.getElementById('ordDrop'); if (inp) inp.value = z.name;
+      const lbl = document.getElementById('ordCoordLbl'); if (lbl) lbl.textContent = `${z.lat}, ${z.lng}`;
+      if (pickerMap) {
+        pickerMap.setView([z.lat, z.lng], 13);
+        if (pickerMap._pin) pickerMap._pin.setLatLng([z.lat, z.lng]);
+      }
+    },
+    openAssignDriver, confirmAssign,
+    advanceOrderStage(ordId, nextStatus) {
+      const o = K.state.dispatchOrders.find((x) => K.sameId(x.id, ordId));
+      if (!o) return;
+      o.status = nextStatus;
+      K.logAudit('DISPATCH_STAGE', o.orderNo, nextStatus);
+      K.saveState(); K.ui?.renderView(); K.ui?.toast(K.t('savedOk'), 'ok');
+    },
+    openOrderOnMap(ordId) {
+      selectedOrderId = ordId;
+      K.state.activeSubTab.dispatch = 'map';
+      K.saveState(); K.ui?.renderAll();
+    },
+    switchMapOrder(ordId) {
+      selectedOrderId = ordId;
+      K.ui?.renderView();
+    },
+    selectMapRoute(idx) {
+      selectedRouteIdx = idx;
+      const activeOrd = (K.state.dispatchOrders || []).find((o) => K.sameId(o.id, selectedOrderId));
+      if (global.L) drawRoutesOnMap(global.L, activeOrd);
+    },
+    setMapLayer(layer) {
+      K.state.cfg.mapLayer = layer;
+      K.saveState(); K.ui?.renderView();
+    },
+    shareMyGps() {
+      if (!navigator.geolocation) { K.ui?.toast('GPS unavailable', 'err'); return; }
+      navigator.geolocation.getCurrentPosition((pos) => {
+        if (K.state.fleet?.[0]) {
+          K.state.fleet[0].lat = pos.coords.latitude;
+          K.state.fleet[0].lng = pos.coords.longitude;
+          K.state.fleet[0].online = true;
+        }
+        K.saveState();
+        if (leafletMap) leafletMap.setView([pos.coords.latitude, pos.coords.longitude], 14);
+        K.ui?.toast(K.L('የእኔ GPS ቦታ ተዘምኗል', 'GPS location updated'), 'ok');
+      }, () => K.ui?.toast(K.L('GPS ፈቃድ አልተሰጠም', 'Location permission denied'), 'err'), { enableHighAccuracy: true, timeout: 10000 });
+    },
+    openOrderCostModal, saveOrderCost,
     openPodModal, confirmPod,
     async onPodPhoto(inp) { const f = inp?.files?.[0]; if (inp) inp.value = ''; if (f) podPhotoDraft = await K.compressImageFile(f); },
     openFleetModal, saveFleet,
     toggleFleetOnline(id) { const f = K.state.fleet.find((x) => K.sameId(x.id, id)); if (f) { f.online = !f.online; K.saveState(); K.ui?.renderView(); } },
-    delFleet(id) { K.state.fleet = K.state.fleet.filter((x) => !K.sameId(x.id, id)); K.saveState(); K.ui?.renderView(); },
+    delFleet(id) {
+      if (!K.isOwner()) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
+      K.ui?.verifyPin(true, () => {
+        K.state.fleet = K.state.fleet.filter((x) => !K.sameId(x.id, id));
+        K.logAudit('FLEET_DEL', id, '');
+        K.saveState(); K.ui?.renderView(); K.ui?.toast(K.t('savedOk'), 'ok');
+      });
+    },
 
     cleanup() {
       stopQrScanner();
       destroyLeafletMap();
+      destroyPickerMap();
       stopCadenceTicker();
       K.stopVoice();
     },
@@ -2050,7 +2707,6 @@
       resetEntryHeader(getEntryBranch());
     }
   };
-
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && K.state.loggedIn && K.state.activeMainTab === 'tally' && K.state.tallyCfg.autoPauseCall !== false) {
