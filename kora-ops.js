@@ -2052,7 +2052,7 @@
                 ${showCode && g.status === 'ISSUED' ? `<span class="pill primary mono">${K.esc(K.L('ኮድ', 'PIN'))}: ${K.esc(g.passCode)}</span>` : ''}
               </div>
               ${g.status === 'ISSUED' ? `<button type="button" class="btn emerald sm" onclick="KoraOps.openVerifyGatePassModal('${K.escJs(g.id)}')">${K.esc(K.L('መውጫ አረጋግጥ', 'Verify Exit'))}</button>` : ''}
-            </div>`).join('') || `<div class="card" style="text-align:center;color:var(--muted);">${K.esc(K.t('noData'))}</div>`}
+            </div>`).join('') || `<div style="grid-column:1/-1;">${global.KoraUX ? global.KoraUX.emptyHtml(K.t('noData')) : K.esc(K.t('noData'))}</div>`}
         </div>`;
       return;
     }
@@ -2076,7 +2076,7 @@
                 <button type="button" class="btn muted sm" onclick="KoraOps.toggleFleetOnline('${K.escJs(f.id)}')">${K.esc(K.L('ሁኔታ ቀይር', 'Toggle'))}</button>
                 ${K.isOwner() ? `<button type="button" class="btn danger sm" onclick="KoraOps.delFleet('${K.escJs(f.id)}')">${K.ico('trash', 'ic-xs')}</button>` : ''}
               </div>
-            </div>`).join('') || `<div class="card" style="text-align:center;color:var(--muted);">${K.esc(K.t('noData'))}</div>`}
+            </div>`).join('') || `<div style="grid-column:1/-1;">${global.KoraUX ? global.KoraUX.emptyHtml(K.t('noData')) : K.esc(K.t('noData'))}</div>`}
         </div>`;
       return;
     }
@@ -2163,7 +2163,7 @@
                 <button type="button" class="btn muted sm" onclick="KoraOps.openOrderCostModal('${K.escJs(o.id)}')" title="${K.esc(K.L('የጉዞ ወጪ', 'Trip Cost'))}">${K.ico('expense', 'ic-xs')}</button>
               </div>
             </div>`;
-        }).join('') || `<div class="card" style="text-align:center;color:var(--muted);">${K.esc(K.t('noData'))}</div>`}
+        }).join('') || `<div style="grid-column:1/-1;">${global.KoraUX ? global.KoraUX.emptyHtml(K.t('noData')) : K.esc(K.t('noData'))}</div>`}
       </div>`;
   }
 

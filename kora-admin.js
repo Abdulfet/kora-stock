@@ -1212,13 +1212,13 @@
               <div class="card-row"><b>${K.esc(a.title)}</b><span class="pill ${a.stock > 0 ? 'emerald' : 'rose'}">${a.stock > 0 ? K.fmtNum(a.stock) : '0'}</span></div>
               <div class="card-row"><b class="mono" style="color:var(--teal);">${K.esc(K.fmtMoney(a.price))} / ${K.esc(a.unit)}</b><span class="muted-sm">${K.esc(a.category)}</span></div>
               ${a.bulkPrice > 0 && a.bulkMin > 1 ? `<div class="muted-sm" style="color:var(--emerald);">${K.esc(K.L(`የጅምላ ዋጋ (${a.bulkMin}+): ${K.fmtMoney(a.bulkPrice)}`, `Bulk (${a.bulkMin}+): ${K.fmtMoney(a.bulkPrice)}`))}</div>` : ''}
-              <div style="display:flex;gap:5px;">
-                <button type="button" class="btn primary sm" onclick="KoraAdmin.addToMarketCart('${K.escJs(a.id)}')">+ ${K.esc(K.L('ቅርጫት', 'Cart'))}</button>
-                <button type="button" class="btn teal sm" style="flex:1;" onclick="KoraAdmin.shareAdOrder('${K.escJs(a.id)}')">${K.ico('send', 'ic-xs')}<span>${K.esc(K.L('ትዕዛዝ ላክ', 'Order'))}</span></button>
+              <div style="display:flex;gap:7px;margin-top:2px;">
+                <button type="button" class="btn soft-primary sm" onclick="KoraAdmin.addToMarketCart('${K.escJs(a.id)}')">+ ${K.esc(K.L('ቅርጫት', 'Cart'))}</button>
+                <button type="button" class="btn soft-teal sm" style="flex:1;" onclick="KoraAdmin.shareAdOrder('${K.escJs(a.id)}')">${K.ico('send', 'ic-xs')}<span>${K.esc(K.L('ትዕዛዝ ላክ', 'Order'))}</span></button>
                 ${a.isCustom && K.isOwner() ? `<button type="button" class="btn danger sm" onclick="KoraAdmin.delAd('${K.escJs(a.id)}')">${K.ico('trash', 'ic-xs')}</button>` : ''}
               </div>
             </div>`;
-        }).join('') || `<div class="card" style="grid-column:1/-1;text-align:center;color:var(--muted);padding:20px;">${K.esc(K.t('noData'))}</div>`}
+        }).join('') || `<div style="grid-column:1/-1;">${global.KoraUX ? global.KoraUX.emptyHtml(K.t('noData')) : K.esc(K.t('noData'))}</div>`}
       </div>`;
   }
 

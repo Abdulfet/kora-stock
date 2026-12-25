@@ -1,5 +1,5 @@
 // =============================================================================
-// ኮራ ስቶክ (Kora Stock v37) — Native Design System, Accessibility, History Stack,
+// ኮራ ስቶክ (Kora Stock v40) — Native Design System, Accessibility, History Stack,
 // Swipe-Exit & UX Resilience Layer (kora-design-system.js)
 // • 100% Native to [data-theme="dark"|"light"] & window.Kora (Zero Theme Clashes)
 // • Completes missing KoraGrid selection/action CSS (.kg-sel, .kg-pdf-bar, .kg-adj)
@@ -91,7 +91,15 @@
 
       @media (min-width: 820px) {
         .shell { max-width: 1020px; }
-        .bottom-nav { max-width: 560px; }
+        .bottom-nav {
+          bottom: 12px;
+          max-width: 520px;
+          height: 62px;
+          padding: 5px 8px;
+          border-radius: 26px;
+          border: 1px solid var(--border-strong);
+          box-shadow: 0 12px 32px var(--shadow);
+        }
       }
 
       #ksSwipePill {
@@ -122,8 +130,9 @@
       }
       .ks-empty-box {
         display: flex; flex-direction: column; align-items: center; justify-content: center;
-        text-align: center; padding: 24px 16px; gap: 6px;
-        background: var(--surface); border: 1px dashed var(--border-strong); border-radius: 13px;
+        text-align: center; padding: 32px 20px; gap: 10px;
+        background: var(--surface); border: 1px solid var(--border); border-radius: 18px;
+        box-shadow: var(--card-highlight), var(--card-shadow);
       }
       .ks-empty-ico {
         width: 52px; height: 52px; border-radius: 15px;
