@@ -94,21 +94,24 @@
 
     /* ==================== App Shell ==================== */
     .shell { max-width: 720px; height: 100vh; height: 100dvh; margin: 0 auto; display: none; flex-direction: column; padding: 6px 8px 0; position: relative; overflow: hidden; }
-    .topbar { display: flex; flex-direction: column; gap: 6px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 14px; padding: 7px 8px; margin-bottom: 6px; flex-shrink: 0; z-index: 40; }
-    .top-row { display: flex; align-items: center; gap: 6px; }
-    .brand-box { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.18; }
-    .brand-name { font-size: 13px; font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .topbar { display: flex; flex-direction: column; gap: 6px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 14px; padding: 6px 8px; margin-bottom: 5px; flex-shrink: 0; z-index: 40; }
+    .top-row { display: flex; align-items: center; gap: 5px; }
+    .brand-box { display: flex; flex-direction: column; justify-content: center; min-width: 0; flex: 1; line-height: 1.15; gap: 1px; }
+    .brand-name { font-size: 13.5px; font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .brand-sub { font-size: 9px; font-weight: 800; color: var(--teal); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .scope-sel { max-width: 136px; height: 32px; padding: 0 8px; border-radius: 9px; border: 1px solid var(--border-strong); background: var(--surface-deep); color: var(--primary-ink); font-size: 11px; font-weight: 900; outline: none; }
-    .search-row { display: flex; gap: 6px; align-items: center; }
+    .scope-inline { width: fit-content; max-width: 100%; height: 18px; min-height: 18px !important; padding: 0 2px 0 0; margin: 0; border: none; border-radius: 4px; background: transparent; color: var(--teal); font-size: 10.5px; font-weight: 800; outline: none; cursor: pointer; }
+    .scope-inline option { background: var(--surface); color: var(--text); }
+    .scope-inline:disabled { opacity: 0.92; cursor: default; }
+    .search-row { display: none; gap: 6px; align-items: center; }
+    .search-row.open { display: flex; }
     .search-wrap { position: relative; flex: 1; display: flex; align-items: center; }
-    .search-wrap .inp { padding-right: 30px; }
-    .search-clr { position: absolute; right: 5px; width: 22px; height: 22px; border-radius: 50%; border: none; background: var(--border-strong); color: var(--text); display: none; align-items: center; justify-content: center; }
+    .search-wrap .inp { padding-right: 32px; }
+    .search-clr { position: absolute; right: 6px; width: 22px; height: 22px; border-radius: 50%; border: none; background: var(--border-strong); color: var(--text); display: none; align-items: center; justify-content: center; }
     .search-clr.show { display: inline-flex; }
 
-    .subtabs { display: flex; gap: 5px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 4px; flex-shrink: 0; scrollbar-width: none; }
+    .subtabs { display: flex; gap: 5px; overflow-x: auto; padding-bottom: 3px; margin-bottom: 4px; flex-shrink: 0; scrollbar-width: none; }
     .subtabs::-webkit-scrollbar { display: none; }
-    .subtab { height: 32px; padding: 0 12px; border-radius: 16px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--muted); font-size: 11.5px; font-weight: 800; white-space: nowrap; flex-shrink: 0; }
+    .subtab { height: 32px; padding: 0 10px; border-radius: 16px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--muted); font-size: 11px; font-weight: 800; white-space: nowrap; flex-shrink: 0; }
     .subtab.active { background: var(--seg-teal-bg); border-color: var(--teal); color: var(--teal-ink); font-weight: 900; }
 
     .viewport { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; gap: 8px; padding-bottom: calc(82px + env(safe-area-inset-bottom)); }
@@ -480,7 +483,7 @@
           <div id="drawerUserName" style="font-size:12.5px;font-weight:900;"></div>
           <div id="drawerUserRole" class="muted-sm" style="color:var(--teal);"></div>
         </div>
-        <span class="pill mono">v38</span>
+        <span class="pill mono">v39</span>
       </div>
       <button type="button" id="btnLogout" class="btn danger sm" onclick="Kora.ui.doLogout()"></button>
     </div>
@@ -490,13 +493,14 @@
   <div id="appShell" class="shell">
     <header class="topbar">
       <div class="top-row">
-        <div class="top-normal" style="display:flex;align-items:center;gap:6px;flex:1;min-width:0;">
+        <div class="top-normal" style="display:flex;align-items:center;gap:5px;flex:1;min-width:0;">
           <button type="button" id="btnOpenDrawer" class="icon-btn" onclick="Kora.ui.openDrawer()"></button>
           <div class="brand-box">
             <span id="topBrand" class="brand-name"></span>
-            <span id="topSub" class="brand-sub"></span>
+            <select id="branchScope" class="scope-inline" onchange="Kora.ui.changeBranchScope(this.value)"></select>
           </div>
           <button type="button" id="syncPill" class="sync-pill" onclick="Kora.ui.syncNow()"></button>
+          <button type="button" id="btnSearchTop" class="icon-btn" onclick="Kora.ui.toggleSearch()"></button>
           <button type="button" id="btnPrivacyEye" class="icon-btn" onclick="Kora.ui.togglePrivacyBlur()"></button>
           <button type="button" id="btnNotifBell" class="icon-btn" onclick="KoraTrade.openNotificationCenter()"></button>
         </div>
@@ -507,15 +511,12 @@
           <button type="button" id="btnTallyCfgTop" class="icon-btn" style="color:var(--teal);" onclick="KoraOps.openTallyCfg()"></button>
           <div style="flex:1;"></div>
         </div>
-        <select id="branchScope" class="scope-sel" onchange="Kora.ui.changeBranchScope(this.value)"></select>
       </div>
-      <div class="search-row">
+      <div id="searchRow" class="search-row">
         <div class="search-wrap">
-          <input id="globalSearch" type="text" class="inp sm" autocomplete="off" oninput="Kora.ui.onSearch(this.value)">
+          <input id="globalSearch" type="text" class="inp sm" autocomplete="off" oninput="Kora.ui.onSearch(this.value)" onkeydown="if(event.key==='Escape') Kora.ui.closeSearch()">
           <button type="button" id="btnClrSearch" class="search-clr" onclick="Kora.ui.clearSearch()"></button>
         </div>
-        <button type="button" id="btnThemeTop" class="icon-btn sm" onclick="Kora.ui.toggleTheme()"></button>
-        <button type="button" id="btnLangTop" class="icon-btn sm mono" style="width:auto;padding:0 8px;font-size:11px;font-weight:900;" onclick="Kora.ui.toggleLang()"></button>
       </div>
     </header>
 
@@ -591,6 +592,7 @@
     let deferredInstall = null;
     let lastNonTallyTab = 'warehouse';
     let lastScrollByTab = {};
+    let searchOpen = false;
 
     // -------------------------------------------------------------------------
     // Theme, Toast, Busy Guard & Icons
@@ -961,11 +963,9 @@
       document.getElementById('btnClosePicker').innerHTML = K.ico('close', 'ic-sm');
       document.getElementById('btnClosePin').innerHTML = K.ico('close', 'ic-sm');
       document.getElementById('btnClrSearch').innerHTML = K.ico('close', 'ic-xs');
-      document.getElementById('topBrand').textContent = K.getOrgName();
-      document.getElementById('topSub').textContent = K.getOrgTag();
       document.getElementById('globalSearch').placeholder = typeof K.getSearchPlaceholder === 'function' ? K.getSearchPlaceholder() : K.t('searchPh');
-      document.getElementById('btnLangTop').textContent = K.t('langShort');
-      document.getElementById('btnThemeTop').innerHTML = K.ico(resolveTheme() === 'light' ? 'moon' : 'sun', 'ic-xs');
+      renderTopTitle();
+      syncSearchUI();
 
       const eyeBtn = document.getElementById('btnPrivacyEye');
       eyeBtn.innerHTML = K.ico(K.state.privacyBlur ? 'eyeOff' : 'eye', 'ic-xs');
@@ -978,6 +978,46 @@
       renderBottomNav();
       renderSubTabs();
       renderView();
+    }
+
+    function getActiveScreenTitle() {
+      const main = K.state.activeMainTab;
+      if (main === 'dashboard') return K.getOrgName();
+      if (main === 'trade') return K.t('tTrade');
+      if (main === 'warehouse') return K.t('tWarehouse');
+      if (main === 'market') return K.t('tMarket');
+      if (main === 'dispatch') return K.t('tDispatch');
+      if (main === 'tally') return K.t('tTally');
+      if (main && main.startsWith('setup:')) {
+        const key = main.slice(6);
+        const titles = {
+          items: K.t('mItems'), branches: K.t('mBranches'), racks: K.t('rackMap'), banks: K.t('mBanks'),
+          suppliers: K.t('mSuppliers'), customers: K.t('mCustomers'), expenses: K.t('mExpenses'),
+          market: K.t('mMarket'), users: K.t('mUsers'), channels: K.t('mChannels'), approvals: K.t('mApprovals'),
+          erp: K.t('mErp'), nextgen: K.t('mNextGen'), backup: K.t('mBackup'), settings: K.t('mSettings')
+        };
+        return titles[key] || key;
+      }
+      return K.getOrgName();
+    }
+
+    function renderTopTitle() {
+      const el = document.getElementById('topBrand');
+      if (el) el.textContent = getActiveScreenTitle();
+    }
+
+    function syncSearchUI() {
+      const row = document.getElementById('searchRow');
+      const btn = document.getElementById('btnSearchTop');
+      const inp = document.getElementById('globalSearch');
+      const hasVal = Boolean(inp?.value?.trim());
+      if (hasVal) searchOpen = true;
+      if (row) row.classList.toggle('open', searchOpen);
+      if (btn) {
+        btn.innerHTML = K.ico(searchOpen ? 'close' : 'search', 'ic-xs');
+        btn.classList.toggle('on', searchOpen || hasVal);
+      }
+      document.getElementById('btnClrSearch')?.classList.toggle('show', hasVal);
     }
 
     function renderBell() {
@@ -1048,6 +1088,7 @@
         { k: 'nextgen', ico: 'sparkles', lbl: K.t('mNextGen'), show: true },
         { k: 'backup', ico: 'db', lbl: K.t('mBackup'), show: K.isOwner() },
         { k: 'themeBtn', ico: resolveTheme() === 'light' ? 'sun' : 'moon', lbl: K.L('የገጽታ ቀለም', 'Appearance'), show: true, fn: 'Kora.ui.toggleTheme()', pill: thBadge },
+        { k: 'langBtn', ico: 'globe', lbl: K.t('mLang'), show: true, fn: 'Kora.ui.toggleLang()', pill: K.state.lang === 'en' ? 'English' : 'አማርኛ' },
         { k: 'settings', ico: 'settings', lbl: K.t('mSettings'), show: K.isOwner() }
       ];
 
@@ -1092,16 +1133,11 @@
       const bar = document.getElementById('subTabsBar');
       const main = K.state.activeMainTab;
       if (main.startsWith('setup:')) {
-        const key = main.slice(6);
-        const titles = {
-          items: K.t('mItems'), branches: K.t('mBranches'), racks: K.t('rackMap'), banks: K.t('mBanks'),
-          suppliers: K.t('mSuppliers'), customers: K.t('mCustomers'), expenses: K.t('mExpenses'),
-          market: K.t('mMarket'), users: K.t('mUsers'), channels: K.t('mChannels'), approvals: K.t('mApprovals'),
-          erp: K.t('mErp'), nextgen: K.t('mNextGen'), backup: K.t('mBackup'), settings: K.t('mSettings')
-        };
-        bar.innerHTML = `<button type="button" class="subtab active">${K.esc(titles[key] || key)}</button>`;
+        bar.innerHTML = '';
+        bar.style.display = 'none';
         return;
       }
+      bar.style.display = 'flex';
 
       const map = {
         dashboard: [
@@ -1201,9 +1237,10 @@
       if (tab === 'tally' && K.state.activeMainTab && K.state.activeMainTab !== 'tally') {
         lastNonTallyTab = K.state.activeMainTab;
       }
+      if (!(document.getElementById('globalSearch')?.value || '').trim()) searchOpen = false;
       K.state.activeMainTab = tab;
       K.saveState();
-      renderBottomNav(); renderSubTabs(); renderDrawer(); renderView();
+      renderTopTitle(); syncSearchUI(); renderBottomNav(); renderSubTabs(); renderDrawer(); renderView();
       if (vr && tab !== 'tally' && typeof lastScrollByTab[tab] === 'number') {
         requestAnimationFrame(() => { vr.scrollTop = lastScrollByTab[tab]; });
       }
@@ -1238,9 +1275,10 @@
       closeDrawer();
       if (page === 'market') { switchMainTab('market'); return; }
       if (!K.canAccessMainTab('setup:' + page)) return;
+      if (!(document.getElementById('globalSearch')?.value || '').trim()) searchOpen = false;
       K.state.activeMainTab = 'setup:' + page;
       K.saveState();
-      renderBottomNav(); renderSubTabs(); renderDrawer(); renderView();
+      renderTopTitle(); syncSearchUI(); renderBottomNav(); renderSubTabs(); renderDrawer(); renderView();
     }
 
     // Unified Hardware Back Button Stack (Single source of truth — zero orphan entries)
@@ -1256,7 +1294,8 @@
         document.getElementById('mainModal')?.classList.contains('open') ||
         document.getElementById('drawer')?.classList.contains('open') ||
         KoraGrid?.isOpen() ||
-        K.state.activeMainTab === 'tally'
+        K.state.activeMainTab === 'tally' ||
+        searchOpen
       );
     }
 
@@ -1268,6 +1307,7 @@
       if (document.getElementById('drawer')?.classList.contains('open')) { closeDrawer(); if (hasAnyOverlay()) ensureBackGuard(); return; }
       if (KoraGrid?.isOpen()) { KoraGrid.close(); if (hasAnyOverlay()) ensureBackGuard(); return; }
       if (K.state.activeMainTab === 'tally') { exitTallyFocus(); return; }
+      if (searchOpen) { K.ui.closeSearch(); return; }
     });
 
     window.addEventListener('beforeinstallprompt', (e) => {
@@ -1325,6 +1365,22 @@
         K.saveState();
         renderAll();
       },
+      toggleSearch() {
+        K.vib(12);
+        if (searchOpen) { this.closeSearch(); return; }
+        searchOpen = true;
+        syncSearchUI();
+        ensureBackGuard();
+        setTimeout(() => document.getElementById('globalSearch')?.focus(), 40);
+      },
+      closeSearch() {
+        const el = document.getElementById('globalSearch');
+        const hadVal = Boolean(el?.value?.trim());
+        if (el) el.value = '';
+        searchOpen = false;
+        syncSearchUI();
+        if (hadVal) renderView();
+      },
       onSearch(val) {
         document.getElementById('btnClrSearch')?.classList.toggle('show', Boolean(val.trim()));
         renderView();
@@ -1333,6 +1389,7 @@
         const el = document.getElementById('globalSearch');
         if (el) el.value = '';
         document.getElementById('btnClrSearch')?.classList.remove('show');
+        el?.focus();
         renderView();
       },
       async syncNow() {
@@ -1372,7 +1429,7 @@
           if (!nw) return;
           nw.addEventListener('statechange', () => {
             if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-              document.getElementById('swUpdateTxt').textContent = K.L('አዲስ እትም (v38) ዝግጁ ነው', 'New version (v38) ready');
+              document.getElementById('swUpdateTxt').textContent = K.L('አዲስ እትም (v39) ዝግጁ ነው', 'New version (v39) ready');
               document.getElementById('swUpdateBar').classList.add('show');
             }
           });

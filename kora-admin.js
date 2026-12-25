@@ -1200,10 +1200,7 @@
 
     root.innerHTML = `
       <div class="card-row">
-        <div style="display:flex;gap:5px;flex-wrap:wrap;">
-          <button type="button" class="btn teal sm" onclick="KoraAdmin.openAdModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.L('አዲስ ማስታወቂያ', 'Post Ad'))}</span></button>
-          <button type="button" class="btn primary sm" onclick="KoraAdmin.openMarketCart()">${K.ico('market', 'ic-xs')}<span>${K.esc(K.L('ቅርጫት / ፕሮፎርማ', 'Cart / RFQ'))}${cartCnt ? ` (${K.fmtNum(cartCnt)})` : ''}</span></button>
-        </div>
+        <button type="button" class="btn teal sm" onclick="KoraAdmin.openAdModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.L('አዲስ ማስታወቂያ', 'Post Ad'))}</span></button>
         <span class="pill">${all.length}</span>
       </div>
       <div class="cards-grid">

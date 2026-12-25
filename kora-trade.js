@@ -320,8 +320,8 @@
         <div class="quick-grid">
           ${K.hasPerm('sellPrice') ? `<button type="button" class="btn teal" onclick="KoraTrade.openSaleModal()">${K.ico('plus', 'ic-sm')}<span>${K.esc(K.t('newSale'))}</span></button>` : ''}
           ${(K.hasPerm('costPrice') || K.hasPerm('banks')) ? `<button type="button" class="btn primary" onclick="KoraTrade.openPurchaseModal()">${K.ico('plus', 'ic-sm')}<span>${K.esc(K.t('newPurchase'))}</span></button>` : ''}
-          <button type="button" class="btn muted" onclick="KoraGrid.open('stock','daily')">${K.ico('table', 'ic-sm')}<span>${K.esc(K.t('sStockReport'))}</span></button>
-          ${(K.hasPerm('banks') || K.hasPerm('sellPrice')) ? `<button type="button" class="btn muted" onclick="KoraGrid.open('finance','cashflow')">${K.ico('bank', 'ic-sm')}<span>${K.esc(K.t('sFinReport'))}</span></button>` : ''}
+          <button type="button" class="btn muted" onclick="KoraGrid.open('stock','daily')">${K.ico('table', 'ic-sm')}<span>${K.esc(K.L('የክምችት ሠንጠረዥ', 'Stock Sheet'))}</span></button>
+          ${(K.hasPerm('banks') || K.hasPerm('sellPrice')) ? `<button type="button" class="btn muted" onclick="KoraGrid.open('finance','cashflow')">${K.ico('bank', 'ic-sm')}<span>${K.esc(K.L('የሂሳብ ሠንጠረዥ', 'Finance Sheet'))}</span></button>` : ''}
         </div>
       </div>
 

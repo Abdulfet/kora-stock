@@ -205,7 +205,6 @@
     const trf = (K.state.branchTransfers || []).filter((x) => x.status === 'IN_TRANSIT' && (br === 'all' || x.toBranch === br));
 
     const headerHtml = `
-      ${buildWarehouseTallyBanner()}
       ${pend.length ? `
         <div class="card" style="border-color:var(--amber);">
           <b style="color:var(--amber);">${K.esc(K.t('pendingInbound'))} (${pend.length})</b>
@@ -314,7 +313,6 @@
     const customWhHtml = typeof K.renderCustomFieldsHtml === 'function' ? K.renderCustomFieldsHtml('warehouse', entryForm.customFields || {}, 'wh_cf_') : '';
 
     root.innerHTML = `
-      ${buildWarehouseTallyBanner()}
       <div class="seg">
         <button type="button" class="seg-btn ${entryMode === 'OUT' ? 'out' : ''}" onclick="KoraOps.setEntryMode('OUT')">${K.esc(K.t('modeOut'))}</button>
         <button type="button" class="seg-btn ${entryMode === 'IN' ? 'in' : ''}" onclick="KoraOps.setEntryMode('IN')">${K.esc(K.t('modeIn'))}</button>
