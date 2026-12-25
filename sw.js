@@ -1,57 +1,104 @@
-const CACHE_NAME = 'wh-market-tally-v1';
-const STATIC_ASSETS = [
+// =============================================================================
+// ኮራ ስቶክ (Kora Stock) — Atomic Network-First Service Worker (sw.js — v37)
+// Exact asset manifest matching repository files (Zero 404 / Zero Stale Rollback)
+// =============================================================================
+const SHELL_CACHE = 'korastock-shell-v37';
+const CDN_CACHE = 'korastock-cdn-v37';
+
+const SHELL_ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './src/styles/main.css',
-  './src/config/tabs.config.js',
-  './src/js/supabase-adapter.js',
-  './src/js/tally-engine.js',
-  './src/js/app.js'
+  './icon.svg',
+  './kora-core.js',
+  './kora-grid.js',
+  './kora-trade.js',
+  './kora-ops.js',
+  './kora-admin.js',
+  './kora-design-system.js'
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS))
+    caches.open(SHELL_CACHE).then(async (cache) => {
+      await Promise.all(
+        SHELL_ASSETS.map(async (url) => {
+          const res = await fetch(url, { cache: 'no-store' });
+          if (!res.ok) throw new Error(`Precache failed: ${url} (${res.status})`);
+          await cache.put(url, res);
+        })
+      );
+    })
   );
   self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    )
+    caches.keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k !== SHELL_CACHE && k !== CDN_CACHE)
+            .map((k) => caches.delete(k))
+        )
+      )
+      .then(() => self.clients.claim())
   );
-  self.clients.claim();
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('fetch', (event) => {
-  const { request } = event;
-  if (request.method !== 'GET') return;
+  const req = event.request;
+  if (req.method !== 'GET') return;
 
-  const url = new URL(request.url);
+  const url = new URL(req.url);
+  if (!url.protocol.startsWith('http')) return;
 
-  if (url.pathname.includes('/rest/v1/') || url.pathname.includes('/rpc/')) {
+  // Never cache live API, Auth, RPC, or OSRM Routing calls
+  if (
+    url.hostname.includes('supabase.co') ||
+    url.hostname.includes('project-osrm.org') ||
+    url.pathname.includes('/rest/v1/') ||
+    url.pathname.includes('/functions/v1/')
+  ) {
+    return;
+  }
+
+  // External CDN libraries & map tiles: Stale-While-Revalidate
+  if (url.origin !== self.location.origin) {
     event.respondWith(
-      fetch(request).catch(() => caches.match(request))
+      caches.open(CDN_CACHE).then((cache) =>
+        cache.match(req).then((hit) => {
+          const net = fetch(req)
+            .then((res) => { if (res && res.ok) cache.put(req, res.clone()); return res; })
+            .catch(() => hit || new Response('', { status: 503, statusText: 'Offline' }));
+          return hit || net;
+        })
+      )
     );
     return;
   }
 
+  // Same-origin App Shell: Strictly Network-First
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const fetchPromise = fetch(request)
-        .then((networkRes) => {
-          if (networkRes && networkRes.status === 200 && networkRes.type === 'basic') {
-            const clone = networkRes.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
-          }
-          return networkRes;
+    fetch(req, { cache: 'no-store' })
+      .then((res) => {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(SHELL_CACHE).then((cache) => cache.put(req, copy));
+        }
+        return res;
+      })
+      .catch(() =>
+        caches.match(req).then((cached) => {
+          if (cached) return cached;
+          if (req.mode === 'navigate') return caches.match('./index.html');
+          return new Response('', { status: 503, statusText: 'Offline' });
         })
-        .catch(() => cached);
-
-      return cached || fetchPromise;
-    })
+      )
   );
 });
