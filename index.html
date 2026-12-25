@@ -480,7 +480,7 @@
           <div id="drawerUserName" style="font-size:12.5px;font-weight:900;"></div>
           <div id="drawerUserRole" class="muted-sm" style="color:var(--teal);"></div>
         </div>
-        <span class="pill mono">v37</span>
+        <span class="pill mono">v38</span>
       </div>
       <button type="button" id="btnLogout" class="btn danger sm" onclick="Kora.ui.doLogout()"></button>
     </div>
@@ -589,7 +589,8 @@
     let pinRequireOwner = false;
     let sigState = { hasInk: false };
     let deferredInstall = null;
-    let lastNonTallyTab = 'dashboard';
+    let lastNonTallyTab = 'warehouse';
+    let lastScrollByTab = {};
 
     // -------------------------------------------------------------------------
     // Theme, Toast, Busy Guard & Icons
@@ -913,6 +914,8 @@
       document.getElementById('inpGatePin').value = '';
       const me = K.curUser();
       if (me?.branch && me.branch !== 'all') K.state.branchScope = me.branch;
+      // Migrate legacy setup:market to first-class market tab
+      if (K.state.activeMainTab === 'setup:market') K.state.activeMainTab = 'market';
       // Reset activeMainTab if current user lacks permission (Fixes Owner->Staff leak!)
       if (!K.canAccessMainTab(K.state.activeMainTab)) {
         K.state.activeMainTab = 'dashboard';
@@ -931,6 +934,7 @@
       KoraGrid?.close();
       KoraTrade?.clearDrafts();
       KoraOps?.clearDrafts();
+      KoraAdmin?.clearDrafts?.();
       await K.api.logout();
       K.state.loggedIn = false;
       K.state.activeMainTab = 'dashboard';
@@ -948,6 +952,7 @@
       document.getElementById('docRoot').lang = K.state.lang;
       document.title = K.getOrgName();
 
+      if (K.state.activeMainTab === 'setup:market') K.state.activeMainTab = 'market';
       if (!K.canAccessMainTab(K.state.activeMainTab)) K.state.activeMainTab = 'dashboard';
 
       document.getElementById('btnOpenDrawer').innerHTML = K.ico('menu', 'ic-sm');
@@ -1021,13 +1026,14 @@
 
       const pendLeaves = (K.state.hr?.leaves || []).filter((l) => l.status === 'PENDING').length;
       const pendCnt = (K.state.pendingApprovals || []).length + pendLeaves;
+      const tallyBadge = KoraOps?.getActiveTallySummary?.().badge || 0;
       const thBadge = K.state.theme === 'light' ? K.L('ብርሃን', 'Light') : (K.state.theme === 'auto' ? K.L('ራስ-ሰር', 'Auto') : K.L('ጨለማ', 'Dark'));
       const items = [
         // 1. Daily Operations (Highest Priority)
         { k: 'approvals', ico: 'check', lbl: K.t('mApprovals'), show: K.isOwner() || K.hasPerm('approve'), badge: pendCnt },
         { k: 'expenses', ico: 'expense', lbl: K.t('mExpenses'), show: K.hasPerm('banks') },
         { k: 'erp', ico: 'shield', lbl: K.t('mErp'), show: true },
-        { k: 'market', ico: 'market', lbl: K.t('mMarket'), show: K.hasPerm('sellPrice') || K.hasPerm('banks') },
+        { k: 'tally', ico: 'tally', lbl: K.t('tTally'), show: K.state.cfg.counter !== false, badge: tallyBadge, fn: "Kora.ui.closeDrawer();Kora.ui.openTallyFromWarehouse()" },
         // 2. Master Records
         { k: 'items', ico: 'box', lbl: K.t('mItems'), show: true },
         { k: 'customers', ico: 'users', lbl: K.t('mCustomers'), show: K.hasPerm('sellPrice') || K.hasPerm('banks') },
@@ -1062,12 +1068,13 @@
       const trBadge = n.finPend.length + n.payables.length;
       const dispBadge = (K.state.dispatchOrders || []).filter((o) => o.status !== 'delivered').length + n.gatePasses.length;
 
+      const marketBadge = KoraAdmin?.getMarketCartCount?.() || 0;
       const tabs = [
         { k: 'dashboard', ico: 'dash', lbl: K.t('tDash'), show: true, badge: 0 },
-        { k: 'trade', ico: 'trade', lbl: K.t('tTrade'), show: K.hasPerm('sellPrice') || K.hasPerm('banks'), badge: trBadge },
+        { k: 'trade', ico: 'trade', lbl: K.t('tTrade'), show: K.canAccessMainTab('trade'), badge: trBadge },
         { k: 'warehouse', ico: 'box', lbl: K.t('tWarehouse'), show: true, badge: whBadge },
-        { k: 'tally', ico: 'tally', lbl: K.t('tTally'), show: K.state.cfg.counter !== false, badge: n.loads.length },
-        { k: 'dispatch', ico: 'truck', lbl: K.t('tDispatch'), show: K.state.cfg.modDispatch !== false, badge: dispBadge }
+        { k: 'market', ico: 'market', lbl: K.t('tMarket'), show: K.canAccessMainTab('market'), badge: marketBadge },
+        { k: 'dispatch', ico: 'truck', lbl: K.t('tDispatch'), show: K.canAccessMainTab('dispatch'), badge: dispBadge }
       ].filter((x) => x.show);
 
       const nav = document.getElementById('bottomNav');
@@ -1111,9 +1118,16 @@
         ],
         warehouse: [
           { k: 'entry', lbl: K.t('sEntry'), show: true },
+          { k: 'tally', lbl: K.t('sTally'), show: K.state.cfg.counter !== false, isFocusLaunch: true, badge: KoraOps?.getActiveTallySummary?.().badge || 0 },
           { k: 'stock', lbl: K.t('sStock'), show: true },
           { k: 'map', lbl: K.t('sMap'), show: true },
           { k: 'alerts', lbl: K.t('sAlerts'), show: true }
+        ],
+        market: [
+          { k: 'all', lbl: K.t('sMarketAll'), show: true },
+          { k: 'ads', lbl: K.t('sMarketAds'), show: true },
+          { k: 'catalog', lbl: K.t('sMarketCatalog'), show: true },
+          { k: 'cart', lbl: K.t('sMarketCart'), show: true, badge: KoraAdmin?.getMarketCartCount?.() || 0 }
         ],
         tally: [
           { k: 'tickets', lbl: K.t('sTickets'), show: true },
@@ -1130,10 +1144,17 @@
       };
 
       const list = (map[main] || []).filter((x) => x.show);
-      if (!list.some((x) => x.k === K.state.activeSubTab[main]) && list.length) {
-        K.state.activeSubTab[main] = list[0].k;
+      const selectable = list.filter((x) => !x.isFocusLaunch);
+      if (!selectable.some((x) => x.k === K.state.activeSubTab[main]) && selectable.length) {
+        K.state.activeSubTab[main] = selectable[0].k;
       }
-      bar.innerHTML = list.map((s) => `<button type="button" class="subtab ${K.state.activeSubTab[main] === s.k ? 'active' : ''}" onclick="Kora.ui.switchSubTab('${s.k}')">${K.esc(s.lbl)}</button>`).join('');
+      bar.innerHTML = list.map((s) => {
+        const click = s.isFocusLaunch ? 'Kora.ui.openTallyFromWarehouse()' : `Kora.ui.switchSubTab('${s.k}')`;
+        const isAct = !s.isFocusLaunch && K.state.activeSubTab[main] === s.k;
+        const badgeHtml = s.badge ? ` <span class="pill ${s.isFocusLaunch ? 'amber' : 'teal'}" style="padding:0 5px;font-size:9.5px;margin-left:3px;">${s.badge > 99 ? '99+' : s.badge}</span>` : '';
+        const focusStyle = s.isFocusLaunch ? 'style="border-color:var(--teal);color:var(--teal-ink);"' : '';
+        return `<button type="button" class="subtab ${isAct ? 'active' : ''}" ${focusStyle} onclick="${click}">${s.isFocusLaunch ? K.ico('tally', 'ic-xs') + ' ' : ''}${K.esc(s.lbl)}${badgeHtml}</button>`;
+      }).join('');
     }
 
     function syncShellFocusMode() {
@@ -1156,6 +1177,7 @@
       if (main === 'dashboard') KoraTrade.renderDashboard(sub, root);
       else if (main === 'trade') KoraTrade.renderTrade(sub, root);
       else if (main === 'warehouse') KoraOps.renderWarehouse(sub, root);
+      else if (main === 'market') KoraAdmin.renderMarket(sub, root);
       else if (main === 'tally') KoraOps.renderTally(sub, root);
       else if (main === 'dispatch') KoraOps.renderDispatch(sub, root);
       else if (main.startsWith('setup:')) KoraAdmin.renderSetupPage(main.slice(6), root);
@@ -1168,8 +1190,13 @@
     function closeDrawer() { document.getElementById('drawerBg').classList.remove('open'); document.getElementById('drawer').classList.remove('open'); }
 
     function switchMainTab(tab) {
+      if (tab === 'setup:market') tab = 'market';
       if (!K.canAccessMainTab(tab)) return;
       K.vib(12);
+      const vr = document.getElementById('viewRoot');
+      if (vr && K.state.activeMainTab && K.state.activeMainTab !== 'tally') {
+        lastScrollByTab[K.state.activeMainTab] = vr.scrollTop;
+      }
       if (tab === 'tally') ensureBackGuard();
       if (tab === 'tally' && K.state.activeMainTab && K.state.activeMainTab !== 'tally') {
         lastNonTallyTab = K.state.activeMainTab;
@@ -1177,15 +1204,30 @@
       K.state.activeMainTab = tab;
       K.saveState();
       renderBottomNav(); renderSubTabs(); renderDrawer(); renderView();
+      if (vr && tab !== 'tally' && typeof lastScrollByTab[tab] === 'number') {
+        requestAnimationFrame(() => { vr.scrollTop = lastScrollByTab[tab]; });
+      }
+    }
+
+    function openTallyFromWarehouse() {
+      if (!K.canAccessMainTab('tally')) return;
+      if (K.state.activeMainTab !== 'warehouse' && K.state.activeMainTab !== 'tally') {
+        lastNonTallyTab = 'warehouse';
+      }
+      switchMainTab('tally');
     }
 
     function exitTallyFocus() {
       K.vib(14);
-      const dest = (lastNonTallyTab && lastNonTallyTab !== 'tally' && K.canAccessMainTab(lastNonTallyTab)) ? lastNonTallyTab : 'dashboard';
+      const dest = (lastNonTallyTab && lastNonTallyTab !== 'tally' && K.canAccessMainTab(lastNonTallyTab)) ? lastNonTallyTab : 'warehouse';
       switchMainTab(dest);
     }
 
     function switchSubTab(sub) {
+      if (K.state.activeMainTab === 'warehouse' && sub === 'tally') {
+        openTallyFromWarehouse();
+        return;
+      }
       K.vib(10);
       K.state.activeSubTab[K.state.activeMainTab] = sub;
       K.saveState();
@@ -1194,6 +1236,7 @@
 
     function openSetup(page) {
       closeDrawer();
+      if (page === 'market') { switchMainTab('market'); return; }
       if (!K.canAccessMainTab('setup:' + page)) return;
       K.state.activeMainTab = 'setup:' + page;
       K.saveState();
@@ -1238,7 +1281,7 @@
     K.ui = {
       toast, withBusy, openModal, closeModal, openPicker, closePicker, renderPickerList, selectPicker,
       verifyPin, closePinModal, confirmPinModal, initSigPad, clearSig, readSig,
-      renderAll, renderView, openDrawer, closeDrawer, switchMainTab, switchSubTab, openSetup, exitTallyFocus, ensureBackGuard,
+      renderAll, renderView, renderBottomNav, renderSubTabs, openDrawer, closeDrawer, switchMainTab, switchSubTab, openSetup, openTallyFromWarehouse, exitTallyFocus, ensureBackGuard,
       setLoginMode, toggleEye, doLogin, doLogout,
       setTheme(mode) {
         const valid = ['dark', 'light', 'auto'].includes(mode) ? mode : 'dark';
@@ -1329,7 +1372,7 @@
           if (!nw) return;
           nw.addEventListener('statechange', () => {
             if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-              document.getElementById('swUpdateTxt').textContent = K.L('አዲስ እትም (v37) ዝግጁ ነው', 'New version (v37) ready');
+              document.getElementById('swUpdateTxt').textContent = K.L('አዲስ እትም (v38) ዝግጁ ነው', 'New version (v38) ready');
               document.getElementById('swUpdateBar').classList.add('show');
             }
           });

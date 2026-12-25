@@ -1129,10 +1129,64 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 5. Market 2.0 (Tiered Bulk Pricing, Cart/RFQ -> Proforma, Safe Links)
+  // 5. Market 2.0 (First-Class Tab: All / Posted Ads / Catalog / Cart & RFQ)
+  //    Strictly isolates internal costPrice/floorPrice; zero blast radius on error
   // ---------------------------------------------------------------------------
-  function renderMarketPage(root, q) {
-    const autoAds = K.state.inventory.map((it) => {
+  function getMarketCartCount() {
+    return marketCart.reduce((s, x) => s + Number(x.qty || 0), 0);
+  }
+
+  function renderMarket(sub, root) {
+    if (!K.canAccessMainTab('market')) {
+      root.innerHTML = `<div class="card" style="text-align:center;color:var(--rose);padding:24px;">${K.esc(K.t('hiddenVal'))}</div>`;
+      return;
+    }
+    const q = (document.getElementById('globalSearch')?.value || '').trim().toLowerCase();
+    try {
+      renderMarketPage(root, q, sub || 'all');
+    } catch (err) {
+      K.recordRuntimeError?.('market.render', err?.message || String(err));
+      root.innerHTML = `<div class="card" style="text-align:center;color:var(--amber);padding:20px;">${K.esc(K.L('የገበያ እይታ ጊዜያዊ ችግር አጋጥሞታል — ደግመው ይሞክሩ', 'Market view encountered a temporary error — please retry'))}</div>`;
+    }
+  }
+
+  function renderMarketPage(root, q, sub = 'all') {
+    const cartCnt = getMarketCartCount();
+    const linePrice = (x) => (x.bulkPrice > 0 && x.qty >= x.bulkMin) ? x.bulkPrice : x.basePrice;
+
+    if (sub === 'cart') {
+      const grand = K.round2(marketCart.reduce((s, x) => s + Number(x.qty || 0) * linePrice(x), 0));
+      root.innerHTML = `
+        <div class="card-row">
+          <b>${K.esc(K.L('የገበያ ቅርጫት እና ፕሮፎርማ', 'Market Cart & RFQ'))}</b>
+          <div style="display:flex;gap:5px;">
+            <button type="button" class="btn muted sm" onclick="KoraTrade.openProformaCenter()">${K.ico('form', 'ic-xs')}<span>${K.esc(K.L('ፕሮፎርማዎች', 'Proformas'))}</span></button>
+            ${marketCart.length ? `<button type="button" class="btn teal sm" onclick="KoraAdmin.cartToProforma()">➔ ${K.esc(K.L('ፕሮፎርማ ፍጠር', 'Create Proforma'))}</button>` : ''}
+          </div>
+        </div>
+        <div class="card">
+          ${marketCart.map((x, idx) => `
+            <div class="card-row" style="padding:6px 0;border-bottom:1px dashed var(--border);">
+              <div style="min-width:0;flex:1;">
+                <b>${K.esc(x.title)}</b>
+                <div class="muted-sm mono">${K.esc(K.fmtMoney(linePrice(x)))} × ${K.fmtNum(x.qty)} ${K.esc(x.unit || '')} ${x.bulkPrice > 0 && x.qty >= x.bulkMin ? `<span style="color:var(--emerald);">(${K.esc(K.L('ጅምላ', 'Bulk'))})</span>` : ''}</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:4px;">
+                <input type="number" min="1" class="inp sm mono" style="width:66px;" value="${x.qty}" onchange="KoraAdmin.setCartQtyInline(${idx},this.value)">
+                <button type="button" class="icon-btn sm" style="color:var(--rose);" onclick="KoraAdmin.remCartItemInline(${idx})">${K.ico('close', 'ic-xs')}</button>
+              </div>
+            </div>`).join('') || `<div style="text-align:center;color:var(--muted);padding:20px;">${K.esc(K.L('ቅርጫቱ ባዶ ነው — ከገበያ ዕቃዎችን ይጨምሩ', 'Cart is empty — add items from Market'))}</div>`}
+          ${marketCart.length ? `
+            <div class="card-row" style="padding-top:8px;">
+              <b>${K.esc(K.L('ጠቅላላ ድምር', 'Total'))}</b>
+              <b class="mono" style="color:var(--teal);font-size:15px;">${K.esc(K.fmtMoney(grand))}</b>
+            </div>` : ''}
+        </div>`;
+      return;
+    }
+
+    const customAds = (K.state.marketAds || []).map((a) => ({ ...a, isCustom: true }));
+    const autoAds = sub === 'ads' ? [] : K.state.inventory.map((it) => {
       const avail = K.getAvailableStock(it, 'all');
       const baseP = Number(it.sellPrice || 0);
       return {
@@ -1141,9 +1195,8 @@
         unit: K.getUnitLabel(it), stock: avail, seller: K.getOrgName(), phone: '', telegram: '', photoRef: ''
       };
     });
-    const all = [...(K.state.marketAds || []).map((a) => ({ ...a, isCustom: true })), ...autoAds]
-      .filter((a) => !q || `${a.title} ${a.category} ${a.seller}`.toLowerCase().includes(q));
-    const cartCnt = marketCart.reduce((s, x) => s + Number(x.qty || 0), 0);
+    const source = sub === 'ads' ? customAds : (sub === 'catalog' ? autoAds : [...customAds, ...autoAds]);
+    const all = source.filter((a) => !q || `${a.title} ${a.category} ${a.seller}`.toLowerCase().includes(q));
 
     root.innerHTML = `
       <div class="card-row">
@@ -1158,7 +1211,7 @@
           const img = K.getAttachment(a.photoRef);
           return `
             <div class="card">
-              ${img ? `<img src="${img}" style="width:100%;height:120px;object-fit:cover;border-radius:8px;">` : ''}
+              ${img ? `<img src="${img}" loading="lazy" decoding="async" style="width:100%;height:120px;object-fit:cover;border-radius:8px;">` : ''}
               <div class="card-row"><b>${K.esc(a.title)}</b><span class="pill ${a.stock > 0 ? 'emerald' : 'rose'}">${a.stock > 0 ? K.fmtNum(a.stock) : '0'}</span></div>
               <div class="card-row"><b class="mono" style="color:var(--teal);">${K.esc(K.fmtMoney(a.price))} / ${K.esc(a.unit)}</b><span class="muted-sm">${K.esc(a.category)}</span></div>
               ${a.bulkPrice > 0 && a.bulkMin > 1 ? `<div class="muted-sm" style="color:var(--emerald);">${K.esc(K.L(`የጅምላ ዋጋ (${a.bulkMin}+): ${K.fmtMoney(a.bulkPrice)}`, `Bulk (${a.bulkMin}+): ${K.fmtMoney(a.bulkPrice)}`))}</div>` : ''}
@@ -1168,7 +1221,7 @@
                 ${a.isCustom && K.isOwner() ? `<button type="button" class="btn danger sm" onclick="KoraAdmin.delAd('${K.escJs(a.id)}')">${K.ico('trash', 'ic-xs')}</button>` : ''}
               </div>
             </div>`;
-        }).join('')}
+        }).join('') || `<div class="card" style="grid-column:1/-1;text-align:center;color:var(--muted);padding:20px;">${K.esc(K.t('noData'))}</div>`}
       </div>`;
   }
 
@@ -1184,7 +1237,7 @@
     const ex = marketCart.find((x) => x.id === adId);
     if (ex) ex.qty += 1;
     else marketCart.push({ id: adId, itemId: inv ? inv.id : '', title, basePrice, bulkMin, bulkPrice, qty: 1, unit });
-    K.vib(14); K.ui?.renderView();
+    K.vib(14); K.ui?.renderBottomNav?.(); K.ui?.renderSubTabs?.(); K.ui?.renderView();
     K.ui?.toast(`${title} +1`, 'ok');
   }
 
@@ -1231,7 +1284,7 @@
     });
     marketCart = [];
     K.logAudit('MARKET_RFQ', qtnNo, K.fmtMoney(grand));
-    K.saveState(); K.ui?.closeModal(); K.ui?.renderView();
+    K.saveState(); K.ui?.closeModal(); K.ui?.renderBottomNav?.(); K.ui?.renderSubTabs?.(); K.ui?.renderView();
     K.ui?.toast(`${qtnNo} — ${K.t('savedOk')}`, 'ok');
     global.KoraTrade?.openProformaCenter?.();
   }
@@ -1758,7 +1811,8 @@
       ['vat', K.L('VAT (ተ.እ.ታ) አስላ', 'Enable VAT')],
       ['expiry', K.L('የማብቂያ ቀን ክትትል', 'Expiry Tracking')],
       ['crossDock', K.L('ቀጥታ አቅርቦት', 'Direct Delivery')],
-      ['counter', K.L('የቆጠራ ሞጁል', 'Tally Counter Module')],
+      ['counter', K.L('የቆጠራ ሞጁል (በመጋዘን ውስጥ)', 'Tally Counter Module (in Warehouse)')],
+      ['modMarket', K.L('የገበያ ሞጁል (ታብ)', 'Market Module (Tab)')],
       ['modDispatch', K.L('የማጓጓዣ ሞጁል', 'Dispatch Module')],
       ['modTransfer', K.L('የቅርንጫፍ ዝውውር', 'Branch Transfers')],
       ['modGatePass', K.L('የመውጫ ፈቃድ', 'Gate Pass')],
@@ -1907,9 +1961,13 @@
     },
     reviewApproval,
     // Market 2.0
+    renderMarket, getMarketCartCount,
     openAdModal, saveAd, shareAdOrder, addToMarketCart, openMarketCart, cartToProforma,
-    setCartQty(idx, val) { if (marketCart[idx]) { marketCart[idx].qty = Math.max(1, Number(val || 1)); openMarketCart(); } },
-    remCartItem(idx) { marketCart.splice(idx, 1); openMarketCart(); K.ui?.renderView(); },
+    setCartQty(idx, val) { if (marketCart[idx]) { marketCart[idx].qty = Math.max(1, Number(val || 1)); openMarketCart(); K.ui?.renderBottomNav?.(); K.ui?.renderSubTabs?.(); } },
+    remCartItem(idx) { marketCart.splice(idx, 1); openMarketCart(); K.ui?.renderBottomNav?.(); K.ui?.renderSubTabs?.(); K.ui?.renderView(); },
+    setCartQtyInline(idx, val) { if (marketCart[idx]) { marketCart[idx].qty = Math.max(1, Number(val || 1)); K.ui?.renderBottomNav?.(); K.ui?.renderSubTabs?.(); K.ui?.renderView(); } },
+    remCartItemInline(idx) { marketCart.splice(idx, 1); K.ui?.renderBottomNav?.(); K.ui?.renderSubTabs?.(); K.ui?.renderView(); },
+    clearDrafts() { marketCart = []; ftPhotoDraft = ''; adPhotoDraft = ''; dmgPhotoDraft = ''; pdDots = []; },
     async onAdPhoto(inp) { const f = inp?.files?.[0]; if (inp) inp.value = ''; if (f) adPhotoDraft = await K.compressImageFile(f); },
     delAd(id) {
       if (!K.isOwner()) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }

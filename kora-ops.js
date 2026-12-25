@@ -143,8 +143,56 @@
   // ---------------------------------------------------------------------------
   // 1. Warehouse Router (Entry, Ledger Preview, Rack Map, Alerts)
   // ---------------------------------------------------------------------------
+  function getActiveTallySummary() {
+    const t = K.state.tally || {};
+    const tks = (t.tickets || []).filter((x) => Array.isArray(x.items) && x.items.length > 0);
+    const ticketStrokes = tks.reduce((acc, tk) => acc + tk.items.reduce((s, it) => s + (it.strokes?.length || 0), 0), 0);
+    const freeStrokes = (t.free?.strokes || []).length;
+    const auditStrokes = (t.audit?.strokes || []).length;
+    const totalStrokes = ticketStrokes + freeStrokes + auditStrokes;
+    const nLoads = K.mod.trade?.collectNotifications?.()?.loads?.length || 0;
+    const badge = tks.length || (totalStrokes > 0 ? totalStrokes : nLoads);
+    let totalQty = 0;
+    if (tks.length) totalQty = tks.reduce((acc, tk) => acc + tk.items.reduce((s, it) => s + sumStrokes(it.strokes), 0), 0);
+    else if (auditStrokes > 0) totalQty = sumStrokes(t.audit.strokes);
+    else if (freeStrokes > 0) totalQty = sumStrokes(t.free.strokes);
+    return {
+      ticketCount: tks.length,
+      pendingLoads: nLoads,
+      totalStrokes,
+      totalQty: K.round4(totalQty),
+      hasActiveWork: tks.length > 0 || totalStrokes > 0,
+      badge
+    };
+  }
+
+  function buildWarehouseTallyBanner() {
+    if (K.state.cfg.counter === false) return '';
+    const s = getActiveTallySummary();
+    if (!s.hasActiveWork) return '';
+    const detail = s.ticketCount > 0
+      ? K.L(`${s.ticketCount} የጭነት ቲኬት${s.totalQty > 0 ? ` · ${K.fmtNum(s.totalQty)} ተቆጥሯል` : ''}`, `${s.ticketCount} active ticket(s)${s.totalQty > 0 ? ` · ${K.fmtNum(s.totalQty)} counted` : ''}`)
+      : K.L(`ያልተጠናቀቀ ቆጠራ (${s.totalStrokes} ሸክም · ${K.fmtNum(s.totalQty)} ፍሬ)`, `In-progress tally (${s.totalStrokes} loads · ${K.fmtNum(s.totalQty)})`);
+    return `
+      <div class="notif-item" style="border-color:var(--teal);background:var(--seg-teal-bg);cursor:pointer;" onclick="Kora.ui.openTallyFromWarehouse()">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+          <span style="color:var(--teal);display:inline-flex;">${K.ico('tally', 'ic-sm')}</span>
+          <div style="min-width:0;">
+            <b style="color:var(--teal-ink);font-size:12px;">${K.esc(K.L('ቆጠራ በሂደት ላይ', 'Tally In Progress'))}</b>
+            <div class="muted-sm">${K.esc(detail)}</div>
+          </div>
+        </div>
+        <span class="btn teal sm" style="pointer-events:none;">${K.esc(K.L('ቀጥል →', 'Resume →'))}</span>
+      </div>`;
+  }
+
   function renderWarehouse(sub, root) {
     destroyLeafletMap();
+    if (sub === 'tally') {
+      if (K.state.cfg.counter !== false) K.ui?.openTallyFromWarehouse?.();
+      else renderFastEntry(root);
+      return;
+    }
     if (sub === 'entry') { renderFastEntry(root); return; }
     if (sub === 'stock') { renderWarehouseStockTab(root); return; }
     if (sub === 'map') { renderRackMap(root); return; }
@@ -157,6 +205,7 @@
     const trf = (K.state.branchTransfers || []).filter((x) => x.status === 'IN_TRANSIT' && (br === 'all' || x.toBranch === br));
 
     const headerHtml = `
+      ${buildWarehouseTallyBanner()}
       ${pend.length ? `
         <div class="card" style="border-color:var(--amber);">
           <b style="color:var(--amber);">${K.esc(K.t('pendingInbound'))} (${pend.length})</b>
@@ -265,6 +314,7 @@
     const customWhHtml = typeof K.renderCustomFieldsHtml === 'function' ? K.renderCustomFieldsHtml('warehouse', entryForm.customFields || {}, 'wh_cf_') : '';
 
     root.innerHTML = `
+      ${buildWarehouseTallyBanner()}
       <div class="seg">
         <button type="button" class="seg-btn ${entryMode === 'OUT' ? 'out' : ''}" onclick="KoraOps.setEntryMode('OUT')">${K.esc(K.t('modeOut'))}</button>
         <button type="button" class="seg-btn ${entryMode === 'IN' ? 'in' : ''}" onclick="KoraOps.setEntryMode('IN')">${K.esc(K.t('modeIn'))}</button>
@@ -2449,7 +2499,7 @@
     openQrScanner, stopQrScanner, handleQrPayload, sendRiskAudit,
 
     // Tally actions
-    syncTallyTopbar, openCapsuleModal, openCarryModal, openTallyHistoryModal,
+    getActiveTallySummary, syncTallyTopbar, openCapsuleModal, openCarryModal, openTallyHistoryModal,
     switchTallyMode(mode) {
       if (mode === 'tickets' && !(K.state.tally.tickets || []).length) mode = 'free';
       K.state.activeSubTab.tally = mode;

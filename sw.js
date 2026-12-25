@@ -1,9 +1,9 @@
 // =============================================================================
-// ኮራ ስቶክ (Kora Stock) — Atomic Network-First Service Worker (sw.js — v37)
+// ኮራ ስቶክ (Kora Stock) — Atomic Network-First Service Worker (sw.js — v38)
 // Exact asset manifest matching repository files (Zero 404 / Zero Stale Rollback)
 // =============================================================================
-const SHELL_CACHE = 'korastock-shell-v37';
-const CDN_CACHE = 'korastock-cdn-v37';
+const SHELL_CACHE = 'korastock-shell-v38';
+const CDN_CACHE = 'korastock-cdn-v38';
 
 const SHELL_ASSETS = [
   './',

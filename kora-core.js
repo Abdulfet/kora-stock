@@ -7,7 +7,7 @@
   'use strict';
 
   const CONFIG = {
-    VERSION: 'v37',
+    VERSION: 'v38',
     SUPABASE_URL: 'https://dawnjbtjcpkxowxwucqm.supabase.co',
     SUPABASE_ANON_KEY: 'sb_publishable_Fm6k5BTjEScJbz-4p4SwJA_TGK8uPV6',
     NOTIFY_FUNCTION: 'kora-notify',
@@ -112,10 +112,11 @@
       allBranches: 'ሁሉም ቅርንጫፎች', searchPh: 'ፈልግ... (ዕቃ፣ ኮድ፣ ደንበኛ)',
       syncBtn: (n) => `ላክ (${n})`, syncedOk: 'ሁሉም የኦፍላይን ሥራዎች ተልከዋል',
       offlineQueued: 'ኢንተርኔት የለም — ስልኩ ላይ ተቀምጧል',
-      tDash: 'ዳሽቦርድ', tTrade: 'ግብይት', tWarehouse: 'መጋዘን', tTally: 'ቆጠራ', tDispatch: 'ማጓጓዣ',
+      tDash: 'ዳሽቦርድ', tTrade: 'ግብይት', tWarehouse: 'መጋዘን', tMarket: 'ገበያ', tTally: 'ቆጠራ', tDispatch: 'ማጓጓዣ',
       sOverview: 'ማጠቃለያ', sFinReport: 'ሂሳብ', sStockReport: 'ክምችት', sAnalytics: 'ትንተና',
       sSales: 'ሽያጭ', sPurchases: 'ግዢ', sCredit: 'ዱቤ', sShifts: 'ፈረቃ',
-      sEntry: 'መመዝገቢያ', sStock: 'መዝገብ', sMap: 'ካርታ', sAlerts: 'ማስጠንቀቂያ',
+      sEntry: 'መመዝገቢያ', sTally: 'ቆጠራ', sStock: 'መዝገብ', sMap: 'ካርታ', sAlerts: 'ማስጠንቀቂያ',
+      sMarketAll: 'ሁሉም', sMarketAds: 'ማስታወቂያዎች', sMarketCatalog: 'ክምችት', sMarketCart: 'ቅርጫት',
       sTickets: 'ቲኬቶች', sFreeCount: 'ነጻ ቆጠራ', sAudit: 'ኦዲት', sHistory: 'ታሪክ',
       sGatePass: 'መውጫ ፈቃድ', sOrders: 'ትዕዛዞች', sLiveMap: 'ቀጥታ ካርታ', sFleet: 'ተሽከርካሪ',
       mItems: 'ዕቃዎች', mBranches: 'ቅርንጫፎች', mBanks: 'ባንኮች እና ካዝና', mSuppliers: 'አቅራቢዎች',
@@ -181,10 +182,11 @@
       allBranches: 'All Branches', searchPh: 'Search... (item, code, party)',
       syncBtn: (n) => `Sync (${n})`, syncedOk: 'All offline operations synced',
       offlineQueued: 'Offline — queued safely on device',
-      tDash: 'Dashboard', tTrade: 'Trade', tWarehouse: 'Warehouse', tTally: 'Tally', tDispatch: 'Dispatch',
+      tDash: 'Dashboard', tTrade: 'Trade', tWarehouse: 'Warehouse', tMarket: 'Market', tTally: 'Tally', tDispatch: 'Dispatch',
       sOverview: 'Overview', sFinReport: 'Finance', sStockReport: 'Stock', sAnalytics: 'Analytics',
       sSales: 'Sales', sPurchases: 'Purchases', sCredit: 'Credit', sShifts: 'Shifts',
-      sEntry: 'Fast Entry', sStock: 'Ledger', sMap: 'Rack Map', sAlerts: 'Alerts',
+      sEntry: 'Fast Entry', sTally: 'Tally', sStock: 'Ledger', sMap: 'Rack Map', sAlerts: 'Alerts',
+      sMarketAll: 'All', sMarketAds: 'Posted Ads', sMarketCatalog: 'Catalog', sMarketCart: 'Cart',
       sTickets: 'Tickets', sFreeCount: 'Free Count', sAudit: 'Audit', sHistory: 'History',
       sGatePass: 'Gate Pass', sOrders: 'Orders', sLiveMap: 'Live Map', sFleet: 'Fleet',
       mItems: 'Catalog', mBranches: 'Branches', mBanks: 'Banks & Cash', mSuppliers: 'Suppliers',
@@ -444,7 +446,7 @@
       loggedIn: false,
       activeUserId: 'u_owner',
       activeMainTab: 'dashboard',
-      activeSubTab: { dashboard: 'overview', trade: 'sales', warehouse: 'entry', tally: 'free', dispatch: 'orders' },
+      activeSubTab: { dashboard: 'overview', trade: 'sales', warehouse: 'entry', market: 'all', tally: 'free', dispatch: 'orders' },
       branchScope: 'all',
       stockPeriod: 'DAILY',
       categoryFilter: 'ALL',
@@ -457,7 +459,7 @@
       },
       cfg: {
         calendar: 'ET',
-        vat: false, expiry: true, crossDock: true, counter: true,
+        vat: false, expiry: true, crossDock: true, counter: true, modMarket: true,
         modDispatch: true, modTransfer: true, modGatePass: true, modShift: true, modSupplierForm: true,
         modMetal: false, autoDimSym: false, showPadField: true, showDriverField: true, showKgField: false, showNoteField: true
       },
@@ -793,6 +795,7 @@
 
   function canAccessMainTab(tab) {
     if (tab === 'trade') return hasPerm('sellPrice') || hasPerm('banks');
+    if (tab === 'market') return state.cfg.modMarket !== false && (hasPerm('sellPrice') || hasPerm('banks'));
     if (tab === 'tally') return state.cfg.counter !== false;
     if (tab === 'dispatch') return state.cfg.modDispatch !== false;
     if (tab.startsWith('setup:')) {
@@ -802,7 +805,8 @@
       if (k === 'branches' || k === 'channels') return isOwner() || hasPerm('banks');
       if (k === 'approvals') return isOwner() || hasPerm('approve');
       if (k === 'suppliers') return hasPerm('sellPrice') || hasPerm('costPrice') || hasPerm('banks');
-      if (k === 'customers' || k === 'market') return hasPerm('sellPrice') || hasPerm('banks');
+      if (k === 'customers') return hasPerm('sellPrice') || hasPerm('banks');
+      if (k === 'market') return state.cfg.modMarket !== false && (hasPerm('sellPrice') || hasPerm('banks'));
     }
     return true;
   }
