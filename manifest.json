@@ -1,27 +1,10 @@
 {
-  "id": "./",
-  "name": "ኮራ ስቶክ · Kora Stock",
-  "short_name": "ኮራ ስቶክ",
-  "description": "ዘመናዊ የንግድ፣ የመጋዘን፣ የቆጠራ እና የማጓጓዣ አስተዳደር",
+  "name": "መጋዘን እና ገበያ ሲስተም",
+  "short_name": "መጋዘን",
   "start_url": "./index.html",
-  "scope": "./",
   "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#0f766e",
   "orientation": "portrait",
-  "background_color": "#060a12",
-  "theme_color": "#060a12",
-  "lang": "am",
-  "icons": [
-    {
-      "src": "./icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
-    },
-    {
-      "src": "./icon.svg",
-      "sizes": "512x512",
-      "type": "image/svg+xml",
-      "purpose": "maskable"
-    }
-  ]
+  "icons": []
 }
