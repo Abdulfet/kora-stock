@@ -22,6 +22,7 @@
   let zeroOnly = false;
   let showActions = false;
   let selectedRows = {};   // { rowId: rowObj }
+  let gridRowLimit = 200;
 
   const undoStacks = { stock: [], finance: [] };
   const redoStacks = { stock: [], finance: [] };
@@ -43,8 +44,11 @@
 
   function snapshotStyle() {
     try {
-      undoStacks[gridDomain].push(JSON.stringify(getStyle()));
-      if (undoStacks[gridDomain].length > 30) undoStacks[gridDomain].shift();
+      const snap = JSON.stringify(getStyle());
+      const stk = undoStacks[gridDomain];
+      if (stk.length && stk[stk.length - 1] === snap) return;
+      stk.push(snap);
+      if (stk.length > 20) stk.shift();
       redoStacks[gridDomain] = [];
     } catch {}
   }
@@ -699,7 +703,8 @@
     }).join('')}<th style="cursor:pointer;text-align:center;" onclick="KoraGrid.openColManager()">${K.ico('table', 'ic-xs')}</th></tr>`;
 
     let rn = 1;
-    const bodyHtml = ds.rows.map((r) => {
+    const visibleRows = ds.rows.slice(0, gridRowLimit);
+    const bodyHtml = visibleRows.map((r) => {
       if (r.isBlank) return `<tr class="kg-blank"><td class="kg-rn"></td><td colspan="${ds.cols.length + 1}"></td></tr>`;
       rn++;
       if (r.isCat) {
@@ -748,7 +753,7 @@
         const mask = c.isMoney ? privCls : '';
         return `<td class="${selectedColKey === c.k ? 'col-sel' : ''} ${editable ? 'kg-edit-cell' : ''}${mask}" style="${css}" ${clickAttr}>${K.esc(val)}</td>`;
       }).join('')}${actCell}</tr>`;
-    }).join('') || `<tr><td colspan="${ds.cols.length + 2}" style="text-align:center;padding:30px;color:var(--muted);">${K.esc(K.t('noData'))}</td></tr>`;
+    }).join('') + (ds.rows.length > visibleRows.length ? `<tr><td colspan="${ds.cols.length + 2}" style="text-align:center;padding:10px;"><button type="button" class="btn muted sm" onclick="KoraGrid.loadMoreRows()">${K.esc(K.L(`ተጨማሪ ረድፎች አሳይ (${visibleRows.length}/${ds.rows.length})`, `Load More Rows (${visibleRows.length}/${ds.rows.length})`))}</button></td></tr>` : '') || `<tr><td colspan="${ds.cols.length + 2}" style="text-align:center;padding:30px;color:var(--muted);">${K.esc(K.t('noData'))}</td></tr>`;
 
     const totRow = `<tr class="kg-tot"><td class="kg-rn">Σ</td>${ds.cols.map((c) => {
       const ef = getEffectiveColStyle(c.k, c.defAlign);
@@ -1012,14 +1017,16 @@
       gridOpen = false;
       gridMenuOpen = false;
       selectedColKey = null;
-      selectedRows = {}; selectedRows = {};
+      selectedRows = {};
+      gridRowLimit = 200;
       renderOverlay();
     },
+    loadMoreRows() { gridRowLimit += 200; K.vib(10); renderOverlay(); },
     setTab(tab) {
       K.vib(12);
       if (gridDomain === 'stock') stockTab = tab;
       else finTab = tab;
-      selectedColKey = null; selectedRows = {};
+      selectedColKey = null; selectedRows = {}; gridRowLimit = 200;
       renderOverlay();
     },
     setDate(d) { refDate = d || K.todayEatIso(); renderOverlay(); },
@@ -1277,17 +1284,8 @@
         K.ui?.toast(K.t('savedOk'), 'ok');
         return;
       }
-      // Fallback: clean print window with escaped </script>
-      const w = window.open('', '_blank');
-      if (w) {
-        try { w.opener = null; } catch {}
-        const html = buildExactExportHtml(ds).replace(/<\/script>/gi, '<\\/script>');
-        w.document.open();
-        w.document.write(html + '<script>window.onload=function(){setTimeout(function(){window.print();},250);};<\/script>');
-        w.document.close();
-      } else {
-        K.ui?.toast(K.L('Popup ተዘግቷል', 'Popup blocked'), 'warn');
-      }
+      // Popup-free hidden iframe print fallback (PWA & WebView friendly)
+      K.ui?.printHtml?.(buildExactExportHtml(ds), ds.title || 'KoraStock');
     },
     exportXls() {
       gridMenuOpen = false; renderOverlay();

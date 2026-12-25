@@ -17,6 +17,8 @@
 
   // Transient operational state (cleared cleanly on logout via clearDrafts)
   let entryMode = 'OUT'; // 'OUT' | 'IN' | 'TRANSFER'
+  let entryPageLimit = 60;
+  let lastEntryQuery = '';
   let entryBasket = [];
   let transferBasket = [];
   let transferDest = '';
@@ -249,10 +251,12 @@
     list.forEach((b) => { picked[String(b.itemId)] = (picked[String(b.itemId)] || 0) + Number(b.qty || 0); });
     const basketTot = K.round4(list.reduce((s, b) => s + Number(b.qty || 0), 0));
 
+    const allCats = Array.from(new Set(K.state.inventory.map((i) => (i.category || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b));
+    const activeCat = (K.state.categoryFilter && K.state.categoryFilter !== 'ALL' && allCats.includes(K.state.categoryFilter)) ? K.state.categoryFilter : 'ALL';
     const items = K.state.inventory.slice().sort((a, b) => {
       const ca = (a.category || '').localeCompare(b.category || '');
       return ca !== 0 ? ca : K.compareItemsSmart(a.name, b.name, a.category || '');
-    }).filter((it) => !q || `${it.name} ${it.category || ''} ${it.zoneCode || ''} ${it.sku || ''}`.toLowerCase().includes(q));
+    }).filter((it) => (activeCat === 'ALL' || (it.category || '').trim() === activeCat) && (!q || `${it.name} ${it.category || ''} ${it.zoneCode || ''} ${it.sku || ''}`.toLowerCase().includes(q)));
 
     let formHtml = '';
     if (isTrf) {
@@ -321,29 +325,43 @@
 
       <div class="card">${formHtml}${customWhHtml}</div>
 
+      ${allCats.length > 1 ? `
+        <div class="chip-row" role="tablist" aria-label="${K.esc(K.L('ምድቦች', 'Categories'))}">
+          <button type="button" class="f-chip ${activeCat === 'ALL' ? 'on' : ''}" onclick="Kora.ui.setCategoryFilter('ALL')">${K.esc(K.L('ሁሉም', 'All'))}</button>
+          ${allCats.map((c) => `<button type="button" class="f-chip ${activeCat === c ? 'on' : ''}" onclick="Kora.ui.setCategoryFilter('${K.escJs(c)}')">${K.esc(c)}</button>`).join('')}
+        </div>` : ''}
+
       <div class="card-row">
         <span class="muted-sm">${K.esc(br)} · ${items.length} ${K.esc(K.L('ዕቃዎች', 'items'))}</span>
         <button type="button" class="btn muted sm" onclick="KoraAdmin.openItemModal(null)">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.t('newItem'))}</span></button>
       </div>
 
       <div class="tile-grid">
-        ${items.map((it) => {
-          const bal = K.getItemStock(it, br);
-          const resQ = K.getReservedQty(it.id, br);
-          const avail = K.getAvailableStock(it, br);
-          const isZeroOut = !isIn && avail <= 0;
-          return `
-            <div class="tile ${picked[String(it.id)] ? 'picked' : ''} ${isZeroOut ? 'dim' : ''}" onclick="KoraOps.openQuickQty('${K.escJs(it.id)}')">
-              <div class="card-row" style="flex-wrap:nowrap;">
-                <b style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${K.esc(it.name)}</b>
-                <span class="mono" style="font-size:11.5px;font-weight:900;color:${avail <= 0 ? 'var(--amber)' : 'var(--emerald)'};">${K.fmtNum(bal)}</span>
-              </div>
-              <div class="card-row muted-sm">
-                <span style="display:inline-flex;align-items:center;gap:3px;">${K.ico('box', 'ic-xs')}<span>${K.esc(it.zoneCode || '-')} · ${K.esc(K.getUnitLabel(it))}${resQ > 0 ? ` · ${K.L('የተያዘ', 'Res')}:${K.fmtNum(resQ)}` : ''}</span></span>
-                <button type="button" class="btn ghost sm" style="height:24px;min-height:24px;padding:0 6px;color:var(--teal);border-color:var(--teal);" onclick="event.stopPropagation();KoraOps.jumpItemToTally('${K.escJs(it.id)}')">${K.ico('tally', 'ic-xs')}</button>
-              </div>
-            </div>`;
-        }).join('') || `<div class="card" style="grid-column:1/-1;text-align:center;color:var(--muted);">${K.esc(K.t('noData'))}</div>`}
+        ${(() => {
+          if (q !== lastEntryQuery) { lastEntryQuery = q; entryPageLimit = 60; }
+          const vis = items.slice(0, entryPageLimit);
+          const tilesHtml = vis.map((it) => {
+            const bal = K.getItemStock(it, br);
+            const resQ = K.getReservedQty(it.id, br);
+            const avail = K.getAvailableStock(it, br);
+            const isZeroOut = !isIn && avail <= 0;
+            return `
+              <div class="tile ${picked[String(it.id)] ? 'picked' : ''} ${isZeroOut ? 'dim' : ''}" onclick="KoraOps.openQuickQty('${K.escJs(it.id)}')">
+                <div class="card-row" style="flex-wrap:nowrap;">
+                  <b style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${K.esc(it.name)}</b>
+                  <span class="mono" style="font-size:11.5px;font-weight:900;color:${avail <= 0 ? 'var(--amber)' : 'var(--emerald)'};">${K.fmtNum(bal)}</span>
+                </div>
+                <div class="card-row muted-sm">
+                  <span style="display:inline-flex;align-items:center;gap:3px;">${K.ico('box', 'ic-xs')}<span>${K.esc(it.zoneCode || '-')} · ${K.esc(K.getUnitLabel(it))}${resQ > 0 ? ` · ${K.L('የተያዘ', 'Res')}:${K.fmtNum(resQ)}` : ''}</span></span>
+                  <button type="button" class="btn ghost sm" style="height:24px;min-height:24px;padding:0 6px;color:var(--teal);border-color:var(--teal);" onclick="event.stopPropagation();KoraOps.jumpItemToTally('${K.escJs(it.id)}')">${K.ico('tally', 'ic-xs')}</button>
+                </div>
+              </div>`;
+          }).join('') || `<div style="grid-column:1/-1;">${global.KoraUX ? global.KoraUX.emptyHtml(K.t('noData')) : K.esc(K.t('noData'))}</div>`;
+          const moreBtn = items.length > vis.length
+            ? `<button type="button" class="btn muted sm" style="grid-column:1/-1;" onclick="KoraOps.loadMoreEntryItems()">${K.esc(K.L(`ተጨማሪ አሳይ (${vis.length}/${items.length})`, `Load More (${vis.length}/${items.length})`))}</button>`
+            : '';
+          return tilesHtml + moreBtn;
+        })()}
       </div>
 
       ${list.length ? `
@@ -559,6 +577,9 @@
         attRef: photoId, sigRef: sigId, items: itemsSnap, status: 'PENDING_FINANCE', date: today
       });
 
+      K.api.enqueueCloudOp('rpc_warehouse_move', {
+        p_dir: 'IN', p_doc_no: docNo, p_branch: br, p_party: entryForm.party || '-', p_items: itemsSnap, p_date: today
+      }, null, `IN: ${docNo}`);
       K.logAudit('SUPPLIER_IN', docNo, `${entryForm.party || '-'} (${itemsSnap.length} items)`);
       entryBasket = [];
       resetEntryHeader(br);
@@ -611,6 +632,9 @@
         const dn = K.docNumInt(docNo);
         if (brObj && dn > Number(brObj.seq || 0)) brObj.seq = dn;
 
+        K.api.enqueueCloudOp('rpc_warehouse_move', {
+          p_dir: dir, p_doc_no: docNo, p_branch: br, p_party: hdr.party || '-', p_items: clean, p_date: today
+        }, null, `${dir}: ${docNo}`);
         K.logAudit(`WH_${dir}`, docNo, `${br} · ${clean.length} items`);
         if (onDone) onDone();
         K.saveState(); K.ui?.renderAll(); K.grid?.refresh(); K.ui?.toast(K.t('savedOk'), 'ok');
@@ -1279,19 +1303,31 @@
   }
 
   function syncTallyTopbar() {
+    const bBtn = document.getElementById('btnTallyBackTop');
     const vBtn = document.getElementById('btnTallyVoiceTop');
     const pBtn = document.getElementById('btnTallyPauseTop');
     const cBtn = document.getElementById('btnTallyCfgTop');
+    if (bBtn) { const l = K.L('ተመለስ', 'Back'); bBtn.setAttribute('aria-label', l); bBtn.setAttribute('title', l); }
     if (vBtn) {
       const on = Boolean(K.state.tallyCfg.voiceCallout);
+      const l = on ? K.L('የድምፅ ቆጠራ አጥፋ', 'Mute Voice') : K.L('የድምፅ ቆጠራ አብራ', 'Enable Voice');
       vBtn.innerHTML = K.ico(on ? 'volOn' : 'volOff', 'ic-sm');
       vBtn.classList.toggle('on', on);
+      vBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      vBtn.setAttribute('aria-label', l); vBtn.setAttribute('title', l);
     }
     if (pBtn) {
+      const l = tallyPaused ? K.t('resumeBtn') : K.L('ቆጠራ ቆልፍ', 'Pause Tally');
       pBtn.innerHTML = K.ico(tallyPaused ? 'lock' : 'pause', 'ic-sm');
       pBtn.classList.toggle('locked', tallyPaused);
+      pBtn.setAttribute('aria-pressed', tallyPaused ? 'true' : 'false');
+      pBtn.setAttribute('aria-label', l); pBtn.setAttribute('title', l);
     }
-    if (cBtn) cBtn.innerHTML = K.ico('settings', 'ic-sm');
+    if (cBtn) {
+      const l = K.L('የቆጠራ ቅንብር', 'Tally Settings');
+      cBtn.innerHTML = K.ico('settings', 'ic-sm');
+      cBtn.setAttribute('aria-label', l); cBtn.setAttribute('title', l);
+    }
   }
 
   function buildBreakdownHtml(strokes, carry) {
@@ -1516,7 +1552,7 @@
     }
 
     root.innerHTML = `
-      <div class="t-cap-bar">${capHtml}</div>
+      <div id="koraTallyCapBar" class="t-cap-bar">${capHtml}</div>
       <div class="t-top-actions ${tallyPaused ? 'paused' : ''}">
         <button type="button" class="t-act-btn t-lockable" style="color:var(--rose-ink);" onclick="KoraOps.undoStroke()"><span>${K.ico('undo', 'ic-xs')}<span>${K.esc(K.t('undo'))}</span></span></button>
         <button type="button" class="t-act-btn t-lockable" style="color:var(--amber);" onclick="KoraOps.openTallyNum('odd')"><span>+ ${K.esc(K.t('oddLoad'))}</span></button>
@@ -1524,29 +1560,167 @@
           <div id="koraClearFill" class="t-hold-fill"></div>
           <span>${K.ico('trash', 'ic-xs')}<span>${K.esc(K.t('clear'))}</span></span>
         </button>
-        <button type="button" class="t-act-btn commit ${commitReady ? 'ready-done' : ''}" onclick="KoraOps.commitTally(this)"><span>${commitBtnHtml}</span></button>
+        <button type="button" id="koraTallyCommitBtn" class="t-act-btn commit ${commitReady ? 'ready-done' : ''}" onclick="KoraOps.commitTally(this)"><span>${commitBtnHtml}</span></button>
       </div>
-      ${alertHtml}
+      <div id="koraTallyAlertSlot">${alertHtml}</div>
       <div id="koraTallyStage" class="t-stage ${doneLock ? 'done' : (oddFinish || (remLoadsCeil !== null && remLoadsCeil <= 3) ? 'near' : '')}">
-        <div class="t-prog-track"><div class="t-prog-fill" style="width:${progPct}%;"></div></div>
+        <div class="t-prog-track"><div id="koraTallyProgFill" class="t-prog-fill" style="width:${progPct}%;"></div></div>
         <div class="t-stats-4">
-          <div class="t-kpi"><span class="t-kpi-lbl">${K.esc(ctx.dir === 'OUT' ? K.L('የተጫነ', 'Loaded') : (ctx.dir === 'IN' ? K.L('የተራገፈ', 'Unloaded') : K.t('counted')))}</span><span class="t-kpi-val c-em">${K.fmtNum(cnt)}</span></div>
-          <div class="t-kpi"><span class="t-kpi-lbl">${K.esc(K.t('loads'))}</span><span class="t-kpi-val c-tl">${loads}</span></div>
-          <div class="t-kpi"><span class="t-kpi-lbl">${K.esc(ctx.isAudit ? K.L('ልዩነት', 'Diff') : K.L('ቀሪ ብዛት', 'Rem. Qty'))}</span><span class="t-kpi-val c-am">${ctx.isAudit ? ((cnt - ctx.target >= 0 ? '+' : '') + K.fmtNum(cnt - ctx.target)) : (rem !== null ? K.fmtNum(rem) : '∞')}</span></div>
-          <div class="t-kpi"><span class="t-kpi-lbl">${K.esc(ctx.isAudit ? K.L('ሲስተም', 'System') : K.L('ቀሪ ሸክም', 'Rem. Loads'))}</span><span class="t-kpi-val c-pr">${ctx.isAudit ? K.fmtNum(ctx.target) : remLoadsTxt}</span></div>
+          <div class="t-kpi"><span class="t-kpi-lbl">${K.esc(ctx.dir === 'OUT' ? K.L('የተጫነ', 'Loaded') : (ctx.dir === 'IN' ? K.L('የተራገፈ', 'Unloaded') : K.t('counted')))}</span><span id="koraTKpiCnt" class="t-kpi-val c-em">${K.fmtNum(cnt)}</span></div>
+          <div class="t-kpi"><span class="t-kpi-lbl">${K.esc(K.t('loads'))}</span><span id="koraTKpiLoads" class="t-kpi-val c-tl">${loads}</span></div>
+          <div class="t-kpi"><span class="t-kpi-lbl">${K.esc(ctx.isAudit ? K.L('ልዩነት', 'Diff') : K.L('ቀሪ ብዛት', 'Rem. Qty'))}</span><span id="koraTKpiRem" class="t-kpi-val c-am">${ctx.isAudit ? ((cnt - ctx.target >= 0 ? '+' : '') + K.fmtNum(cnt - ctx.target)) : (rem !== null ? K.fmtNum(rem) : '∞')}</span></div>
+          <div class="t-kpi"><span class="t-kpi-lbl">${K.esc(ctx.isAudit ? K.L('ሲስተም', 'System') : K.L('ቀሪ ሸክም', 'Rem. Loads'))}</span><span id="koraTKpiRemL" class="t-kpi-val c-pr">${ctx.isAudit ? K.fmtNum(ctx.target) : remLoadsTxt}</span></div>
         </div>
         <div class="t-stage-body">
-          <div class="t-visual ${cfg.visualMode === 'TALLY5' ? 'tally-mode' : ''}">${visualHtml}</div>
-          ${buildCadenceHtml(ctx.strokes)}
+          <div id="koraTallyVisual" class="t-visual ${cfg.visualMode === 'TALLY5' ? 'tally-mode' : ''}">${visualHtml}</div>
+          <div id="koraTallyCadSlot">${buildCadenceHtml(ctx.strokes)}</div>
           ${tallyPaused ? `<div class="t-pause-mask open">${K.ico('lock', 'ic-lg')}<b style="color:var(--amber);">${K.esc(K.t('pauseTitle'))}</b><span class="muted-sm">${K.esc(K.L(`የመጨረሻ ሸክም ${loads} (${K.fmtNum(cnt)} ፍሬ)`, `Last load ${loads} (${K.fmtNum(cnt)})`))}</span><button type="button" class="btn teal" onclick="KoraOps.togglePause()">${K.ico('play', 'ic-sm')}<span>${K.esc(K.t('resumeBtn'))}</span></button></div>` : ''}
         </div>
       </div>
-      <div class="t-trigger-wrap ${tallyPaused ? 'paused' : ''}">${triggerHtml}</div>`;
+      <div id="koraTallyTriggerWrap" class="t-trigger-wrap ${tallyPaused ? 'paused' : ''}" data-trig-sig="${doneLock ? 'DONE' : (Number(cfg.carriers || 0) >= 2 ? 'MC' : cfg.triggerMode)}:${oddFinish ? 1 : 0}:${effAdd}">${triggerHtml}</div>`;
 
     bindClearHold();
     if (cfg.triggerMode === 'SWIPE' && !doneLock && ctx.enabled && Number(cfg.carriers || 0) < 2) {
       bindSwipeGate();
     }
+  }
+
+  // 60fps Surgical Tally DOM Patcher (Zero full-view rebuild, zero listener churn on every tap!)
+  function patchTallyLiveDOM() {
+    const stage = document.getElementById('koraTallyStage');
+    const visEl = document.getElementById('koraTallyVisual');
+    const trigWrap = document.getElementById('koraTallyTriggerWrap');
+    if (!stage || !visEl || !trigWrap) return false;
+
+    const ctx = getTallyCtx();
+    const cfg = K.state.tallyCfg;
+    const carry = Number(K.state.tally.carry || 5);
+    const cnt = sumStrokes(ctx.strokes);
+    const loads = ctx.strokes.length;
+    const rem = ctx.target > 0 ? K.round4(Math.max(0, ctx.target - cnt)) : null;
+    const fullL = rem !== null ? Math.floor(rem / Math.max(1, carry)) : null;
+    const oddR = rem !== null ? K.round4(rem % Math.max(1, carry)) : 0;
+    const remLoadsCeil = rem !== null ? Math.ceil(rem / Math.max(1, carry)) : null;
+    const remLoadsTxt = rem === null ? '∞' : (rem === 0 ? '0' : (oddR === 0 ? K.fmtNum(fullL) : (fullL === 0 ? `+${K.fmtNum(oddR)}` : `${fullL}${K.L('ሸ', 'L')}+${K.fmtNum(oddR)}`)));
+    const doneLock = Boolean(ctx.enabled && ctx.hardStop && ctx.target > 0 && cnt >= ctx.target);
+    const oddFinish = (!doneLock && !ctx.isAudit && rem !== null && rem > 0 && rem < carry) ? rem : 0;
+    const progPct = ctx.target > 0 ? Math.min(100, Math.round((cnt / ctx.target) * 100)) : 0;
+    const commitReady = cnt > 0 && (!ctx.hardStop || ctx.target <= 0 || cnt >= ctx.target);
+    const effAdd = oddFinish > 0 ? oddFinish : carry;
+
+    const capBadge = document.querySelector('#koraTallyCapBar .t-cap-badge');
+    if (capBadge && ctx.sub !== 'audit') {
+      const stat = ctx.target > 0 ? `${K.fmtNum(cnt)}/${K.fmtNum(ctx.target)}` : K.fmtNum(cnt);
+      capBadge.textContent = `${stat} ▾`;
+    }
+
+    document.getElementById('koraTallyCommitBtn')?.classList.toggle('ready-done', commitReady);
+    const progFill = document.getElementById('koraTallyProgFill');
+    if (progFill) progFill.style.width = `${progPct}%`;
+    stage.classList.toggle('done', doneLock);
+    stage.classList.toggle('near', !doneLock && Boolean(oddFinish || (remLoadsCeil !== null && remLoadsCeil <= 3)));
+
+    const elCnt = document.getElementById('koraTKpiCnt');
+    const elLoads = document.getElementById('koraTKpiLoads');
+    const elRem = document.getElementById('koraTKpiRem');
+    const elRemL = document.getElementById('koraTKpiRemL');
+    if (elCnt) elCnt.textContent = K.fmtNum(cnt);
+    if (elLoads) elLoads.textContent = String(loads);
+    if (elRem) elRem.textContent = ctx.isAudit ? ((cnt - ctx.target >= 0 ? '+' : '') + K.fmtNum(cnt - ctx.target)) : (rem !== null ? K.fmtNum(rem) : '∞');
+    if (elRemL) elRemL.textContent = ctx.isAudit ? K.fmtNum(ctx.target) : remLoadsTxt;
+
+    let alertHtml = '';
+    if (ctx.isAudit && cnt > 0) {
+      const d = K.round4(cnt - ctx.target);
+      if (d === 0) alertHtml = `<div class="alert-box stop">${K.esc(K.L('ከሲስተም ቀሪ ጋር እኩል ነው', 'Matches system balance'))}</div>`;
+      else if (d > 0) alertHtml = `<div class="alert-box over">${K.esc(K.L(`ከሲስተም +${K.fmtNum(d)} ትርፍ አለ`, `Surplus: +${K.fmtNum(d)}`))}</div>`;
+      else alertHtml = `<div class="alert-box warn">${K.esc(K.L(`-${K.fmtNum(Math.abs(d))} ጉድለት አለ`, `Shortage: -${K.fmtNum(Math.abs(d))}`))}</div>`;
+    } else if (doneLock) {
+      alertHtml = `<div class="alert-box stop">${K.esc(K.t('targetReached'))}</div>`;
+    } else if (oddFinish > 0) {
+      alertHtml = `<div class="alert-box warn clickable" onclick="KoraOps.addStroke(${oddFinish},null)">${K.esc(K.L(`ጎዶሎ፦ ${K.fmtNum(oddFinish)} ፍሬ ብቻ ቀረ — ለመጨረስ ይንኩ`, `Odd: ${K.fmtNum(oddFinish)} left — Tap to finish`))}</div>`;
+    } else if (remLoadsCeil !== null && remLoadsCeil > 0 && remLoadsCeil <= 3) {
+      alertHtml = `<div class="alert-box warn">${K.esc(K.L(`የመጨረሻ ${remLoadsCeil} ሸክም (${K.fmtNum(rem)} ፍሬ) ብቻ ቀረ`, `Final ${remLoadsCeil} loads (${K.fmtNum(rem)}) left`))}</div>`;
+    }
+    const alertSlot = document.getElementById('koraTallyAlertSlot');
+    if (alertSlot) alertSlot.innerHTML = alertHtml;
+
+    const breakdownHtml = buildBreakdownHtml(ctx.strokes, carry);
+    if (cfg.visualMode === 'TALLY5') {
+      if (!loads) {
+        visEl.innerHTML = `<div style="margin:auto;opacity:0.22;text-align:center;"><div class="t-grp" style="transform:scale(1.4);"><div class="t-bar"></div><div class="t-bar"></div><div class="t-bar"></div><div class="t-bar"></div><div class="t-slash"></div></div></div>`;
+      } else {
+        const skip = loads > 100 ? Math.floor((loads - 1) / 100) * 100 : 0;
+        let runQ = sumStrokes(ctx.strokes.slice(0, skip));
+        let rowsH = (skip > 0 ? `<div class="batch-summary"><span class="batch-chip">${K.esc(K.L(`የተጠናቀቁ፦ ${skip} ሸክም (${K.fmtNum(runQ)})`, `Completed: ${skip} loads (${K.fmtNum(runQ)})`))}</span></div>` : '') + breakdownHtml;
+        const vis = ctx.strokes.slice(skip);
+        for (let r = 0; r < vis.length; r += 25) {
+          const rc = vis.slice(r, r + 25);
+          runQ = K.round4(runQ + sumStrokes(rc));
+          let grps = '';
+          for (let g = 0; g < 5; g++) {
+            const ch = rc.slice(g * 5, g * 5 + 5);
+            if (!ch.length) { grps += '<div></div>'; continue; }
+            grps += '<div class="t-grp">';
+            for (let b = 0; b < Math.min(4, ch.length); b++) grps += `<div class="t-bar ${ch[b].isOdd ? 'odd' : ''}"></div>`;
+            if (ch.length === 5) grps += '<div class="t-slash"></div>';
+            grps += '</div>';
+          }
+          rowsH += `<div class="tally-row-5">${grps}<span class="tally-row-tot">${K.fmtNum(runQ)}</span></div>`;
+        }
+        visEl.innerHTML = rowsH;
+      }
+    } else {
+      const compBatches = loads === 0 ? 0 : Math.floor((loads - 1) / 10);
+      const compSum = sumStrokes(ctx.strokes.slice(0, compBatches * 10));
+      const curSlice = ctx.strokes.slice(compBatches * 10);
+      const curSum = sumStrokes(curSlice);
+      const dots = Array.from({ length: 10 }, (_, i) => {
+        const s = curSlice[i];
+        if (!s) return `<div class="b-dot">${i + 1}</div>`;
+        const cls = s.worker >= 0 ? `w${s.worker % 4}` : (s.isOdd ? 'odd' : 'filled');
+        return `<div class="b-dot ${cls} ${i === curSlice.length - 1 ? 'latest' : ''}">+${K.fmtNum(s.qty)}</div>`;
+      }).join('');
+      visEl.innerHTML = `
+        <div class="batch-summary">
+          <span class="batch-chip">${K.esc(K.L(`የተጠናቀቁ፦ ${compBatches}×10 (${K.fmtNum(compSum)})`, `Completed: ${compBatches}×10 (${K.fmtNum(compSum)})`))}</span>
+          <span class="muted-sm">${K.esc(K.L(`የአሁኑ ዙር፦ ${curSlice.length}/10 (+${K.fmtNum(curSum)})`, `Current: ${curSlice.length}/10 (+${K.fmtNum(curSum)})`))}</span>
+        </div>
+        ${breakdownHtml}
+        <div class="dot-ring">${dots}</div>`;
+    }
+
+    const cadSlot = document.getElementById('koraTallyCadSlot');
+    if (cadSlot) cadSlot.innerHTML = buildCadenceHtml(ctx.strokes);
+
+    const nextSig = `${doneLock ? 'DONE' : (Number(cfg.carriers || 0) >= 2 ? 'MC' : cfg.triggerMode)}:${oddFinish ? 1 : 0}:${effAdd}`;
+    if (Number(cfg.carriers || 0) >= 2 && !doneLock && trigWrap.dataset.trigSig === nextSig) {
+      const wCounts = [0, 0, 0, 0];
+      ctx.strokes.forEach((s) => { if (s.worker >= 0 && s.worker < 4) wCounts[s.worker]++; });
+      trigWrap.querySelectorAll('.mc-btn b').forEach((b, i) => { b.textContent = String(wCounts[i] || 0); });
+    } else if (trigWrap.dataset.trigSig !== nextSig || cfg.triggerMode === 'PINGPONG') {
+      let trigHtml = '';
+      if (doneLock) {
+        trigHtml = `<button type="button" class="tap-btn done-lock" disabled>${K.ico('check', 'ic-sm')}<span>${K.esc(K.t('targetReached'))}</span></button>`;
+      } else if (Number(cfg.carriers || 0) >= 2) {
+        const n = Math.min(4, Math.max(2, Number(cfg.carriers)));
+        const wCounts = [0, 0, 0, 0];
+        ctx.strokes.forEach((s) => { if (s.worker >= 0 && s.worker < 4) wCounts[s.worker]++; });
+        trigHtml = `<div class="mc-grid" style="grid-template-columns:repeat(${n},1fr);">${Array.from({ length: n }, (_, i) => `<button type="button" class="mc-btn c${i}" onclick="KoraOps.addStroke(null,${i})"><span>${K.esc(K.L(`ጫኝ ${i + 1}`, `C${i + 1}`))} (+${K.fmtNum(effAdd)})</span><b class="mono" style="font-size:16px;">${wCounts[i]}</b></button>`).join('')}</div>`;
+      } else if (cfg.triggerMode === 'PINGPONG') {
+        trigHtml = `<div class="grid-2"><button type="button" class="pp-btn ${ppSide === 0 ? 'ready' : ''}" onclick="KoraOps.tapPingPong(0)">◀ ${K.esc(K.L('ግራ', 'Left'))} (+${K.fmtNum(effAdd)})</button><button type="button" class="pp-btn ${ppSide === 1 ? 'ready' : ''}" onclick="KoraOps.tapPingPong(1)">${K.esc(K.L('ቀኝ', 'Right'))} ▶ (+${K.fmtNum(effAdd)})</button></div>`;
+      } else if (cfg.triggerMode === 'SWIPE') {
+        trigHtml = `<div id="koraSgTrack" class="sg-track ${oddFinish ? 'odd-fin' : ''}"><div id="koraSgFill" class="sg-fill"></div><span class="sg-label">${K.esc(oddFinish ? K.L(`ወደ ቀኝ ይግፉ — +${K.fmtNum(effAdd)} ጨርስ`, `Slide — Finish +${K.fmtNum(effAdd)}`) : K.L(`ወደ ቀኝ ይግፉ (+${K.fmtNum(effAdd)})`, `Slide right (+${K.fmtNum(effAdd)})`))}</span><div id="koraSgThumb" class="sg-thumb">❯❯</div></div>`;
+      } else {
+        trigHtml = `<button type="button" class="tap-btn ${oddFinish ? 'odd-fin' : ''}" onclick="KoraOps.addStroke()">${K.ico('zap', 'ic-sm')}<span>${K.esc(oddFinish ? `+${K.fmtNum(effAdd)} ${K.L('ጨርስ (ጎዶሎ)', 'Finish (Odd)')}` : `+${K.fmtNum(effAdd)} ${K.L('ቁጠር', 'Count')}`)}</span></button>`;
+      }
+      trigWrap.dataset.trigSig = nextSig;
+      trigWrap.innerHTML = trigHtml;
+      if (cfg.triggerMode === 'SWIPE' && !doneLock && ctx.enabled && Number(cfg.carriers || 0) < 2) {
+        bindSwipeGate();
+      }
+    }
+    return true;
   }
 
   function bindClearHold() {
@@ -1808,7 +1982,7 @@
     K.vib(cfg.strongHaptics ? (loads % 10 === 0 ? [70, 35, 100] : 45) : 20);
     K.playTone(loads % 10 === 0 ? 780 : 540, 0.06, loads % 10 === 0 ? 'triangle' : 'sine');
     K.speakCount(loads, newTot);
-    K.ui?.renderView();
+    if (!patchTallyLiveDOM()) K.ui?.renderView();
     triggerStageGlow(loads % 10 === 0);
     return true;
   }
@@ -1850,6 +2024,9 @@
           openBal: sysBal, inQty: diff > 0 ? diff : 0, outQty: diff < 0 ? Math.abs(diff) : 0, endBal: counted,
           party: K.curUser().name, ref: K.t('sAudit'), date: today
         });
+        K.api.enqueueCloudOp('rpc_commit_tally_audit', {
+          p_branch: br, p_item_id: it.id, p_sys_bal: sysBal, p_counted: counted, p_date: today
+        }, null, `AUDIT: ${it.name}`);
         K.logAudit('AUDIT_APPROVED', it.name, `${br}: ${sysBal} ➔ ${counted}`);
         K.ui?.toast(K.t('savedOk'), 'ok');
       } else {
@@ -2052,7 +2229,7 @@
                 ${showCode && g.status === 'ISSUED' ? `<span class="pill primary mono">${K.esc(K.L('ኮድ', 'PIN'))}: ${K.esc(g.passCode)}</span>` : ''}
               </div>
               ${g.status === 'ISSUED' ? `<button type="button" class="btn emerald sm" onclick="KoraOps.openVerifyGatePassModal('${K.escJs(g.id)}')">${K.esc(K.L('መውጫ አረጋግጥ', 'Verify Exit'))}</button>` : ''}
-            </div>`).join('') || `<div style="grid-column:1/-1;">${global.KoraUX ? global.KoraUX.emptyHtml(K.t('noData')) : K.esc(K.t('noData'))}</div>`}
+            </div>`).join('') || `<div style="grid-column:1/-1;">${global.KoraUX ? global.KoraUX.emptyHtml(K.t('noData'), K.L('ጭነት ሲወጣ የመውጫ ፈቃድ እዚህ ይታያል', 'Issued gate passes will appear here'), `<button type="button" class="btn soft-teal sm" onclick="KoraOps.openQrScanner()">${K.ico('qr', 'ic-xs')}<span>${K.esc(K.L('QR ስካን', 'Scan QR'))}</span></button>`) : K.esc(K.t('noData'))}</div>`}
         </div>`;
       return;
     }
@@ -2076,7 +2253,7 @@
                 <button type="button" class="btn muted sm" onclick="KoraOps.toggleFleetOnline('${K.escJs(f.id)}')">${K.esc(K.L('ሁኔታ ቀይር', 'Toggle'))}</button>
                 ${K.isOwner() ? `<button type="button" class="btn danger sm" onclick="KoraOps.delFleet('${K.escJs(f.id)}')">${K.ico('trash', 'ic-xs')}</button>` : ''}
               </div>
-            </div>`).join('') || `<div style="grid-column:1/-1;">${global.KoraUX ? global.KoraUX.emptyHtml(K.t('noData')) : K.esc(K.t('noData'))}</div>`}
+            </div>`).join('') || `<div style="grid-column:1/-1;">${global.KoraUX ? global.KoraUX.emptyHtml(K.t('noData'), '', `<button type="button" class="btn teal sm" onclick="KoraOps.openFleetModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.L('አዲስ ተሽከርካሪ', 'Add Vehicle'))}</span></button>`) : K.esc(K.t('noData'))}</div>`}
         </div>`;
       return;
     }
@@ -2163,7 +2340,7 @@
                 <button type="button" class="btn muted sm" onclick="KoraOps.openOrderCostModal('${K.escJs(o.id)}')" title="${K.esc(K.L('የጉዞ ወጪ', 'Trip Cost'))}">${K.ico('expense', 'ic-xs')}</button>
               </div>
             </div>`;
-        }).join('') || `<div style="grid-column:1/-1;">${global.KoraUX ? global.KoraUX.emptyHtml(K.t('noData')) : K.esc(K.t('noData'))}</div>`}
+        }).join('') || `<div style="grid-column:1/-1;">${global.KoraUX ? global.KoraUX.emptyHtml(K.t('noData'), K.L('የመላኪያ ትዕዛዞችን እዚህ ያስተዳድሩ', 'Manage active deliveries here'), `<button type="button" class="btn teal sm" onclick="KoraOps.openNewOrderModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.L('አዲስ የማጓጓዣ ትዕዛዝ', 'New Order'))}</span></button>`) : K.esc(K.t('noData'))}</div>`}
       </div>`;
   }
 
@@ -2386,9 +2563,18 @@
   }
 
   async function mountLeafletMap(activeOrd) {
+    const el0 = document.getElementById('koraLiveMap');
+    if (el0 && !global.L && global.KoraUX) {
+      el0.innerHTML = `<div style="padding:14px;">${global.KoraUX.skeletonHtml(2)}</div>`;
+    }
     const Lf = await ensureLeaflet();
     const el = document.getElementById('koraLiveMap');
-    if (!Lf || !el) return;
+    if (!el) return;
+    if (!Lf) {
+      el.innerHTML = global.KoraUX ? global.KoraUX.emptyHtml(K.L('ካርታውን መጫን አልተቻለም', 'Map unavailable offline'), K.L('ኢንተርኔት ሲመለስ እንደገና ይሞክሩ', 'Check connection and retry')) : '';
+      return;
+    }
+    el.innerHTML = '';
     destroyLeafletMap();
 
     leafletMap = Lf.map(el, { zoomControl: true, attributionControl: false }).setView([8.985, 38.765], 12);
@@ -2522,8 +2708,17 @@
       K.saveState(); K.ui?.renderView();
     },
     delTicket() {
-      K.state.tally.tickets = (K.state.tally.tickets || []).filter((x) => !K.sameId(x.id, K.state.tally.activeTicketId));
+      const tks = K.state.tally.tickets || [];
+      const idx = tks.findIndex((x) => K.sameId(x.id, K.state.tally.activeTicketId));
+      if (idx < 0) return;
+      const removed = tks.splice(idx, 1)[0];
       sanitizeTickets(); K.saveState(); K.ui?.closeModal(); K.ui?.renderView();
+      K.ui?.toast(`${removed.docNo || K.t('sTickets')} — ${K.t('del')}`, 'warn', () => {
+        K.state.tally.tickets.splice(idx, 0, removed);
+        K.state.tally.activeTicketId = removed.id;
+        K.state.activeSubTab.tally = 'tickets';
+        K.saveState(); K.ui?.renderView();
+      });
     },
     toggleTicketDir(keepModal = false) {
       const tk = getActiveTicket(); if (!tk) return;
@@ -2609,12 +2804,13 @@
       K.ui?.toast(K.state.tallyCfg.voiceCallout ? K.L('የድምፅ ቆጠራ በርቷል', 'Voice ON') : K.L('የድምፅ ቆጠራ ጠፍቷል', 'Voice OFF'));
     },
     togglePause() { tallyPaused = !tallyPaused; K.vib(18); syncTallyTopbar(); K.ui?.renderView(); },
-    addStroke,
-    tapPingPong(side) { if (side !== ppSide) return; if (addStroke(null, null)) { ppSide = 1 - ppSide; K.ui?.renderView(); } },
+    addStroke, patchTallyLiveDOM,
+    loadMoreEntryItems() { entryPageLimit += 60; K.vib(10); K.ui?.renderView(); },
+    tapPingPong(side) { if (side !== ppSide) return; if (addStroke(null, null)) { ppSide = 1 - ppSide; if (!patchTallyLiveDOM()) K.ui?.renderView(); } },
     undoStroke() {
       if (tallyPaused) return;
       const ctx = getTallyCtx();
-      if (ctx.strokes.length) { ctx.strokes.pop(); K.vib(16); K.saveState(); K.ui?.renderView(); }
+      if (ctx.strokes.length) { ctx.strokes.pop(); K.vib(16); K.saveState(); if (!patchTallyLiveDOM()) K.ui?.renderView(); }
     },
     openTallyNum(mode) {
       if (mode === 'odd' && tallyPaused) return;
@@ -2776,6 +2972,11 @@
     }
   });
 
+  K.ops = {
+    warehouse: { render: renderWarehouse, openQuickQty, submitEntry, openItemBinCard, openQrScanner, sendRiskAudit },
+    tally: { render: renderTally, addStroke, patchLiveDOM: patchTallyLiveDOM, commit: commitTally, getSummary: getActiveTallySummary },
+    dispatch: { render: renderDispatch, openNewOrderModal, openPodModal, openVerifyGatePassModal, openFleetModal }
+  };
   K.mod.ops = KoraOps;
   global.KoraOps = KoraOps;
 })(window);

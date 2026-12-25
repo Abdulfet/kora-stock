@@ -461,6 +461,8 @@
 
     /* ==================== Native Bottom-Sheet Modals (Stacked PIN & Picker) ==================== */
     @keyframes ksSheetIn { from { transform: translateY(22px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+    @keyframes ksViewIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+    .viewport.ks-anim > * { animation: ksViewIn 0.17s cubic-bezier(0.22, 1, 0.36, 1) both; }
     .modal-bg { position: fixed; inset: 0; background: rgba(4, 7, 14, 0.68); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); display: none; align-items: flex-end; justify-content: center; padding: 0; z-index: 800; }
     .modal-bg.open { display: flex; }
     #pickerModal { z-index: 840; }
@@ -537,7 +539,7 @@
 
   <!-- Side Drawer -->
   <div id="drawerBg" class="drawer-bg" onclick="Kora.ui.closeDrawer()"></div>
-  <aside id="drawer" class="drawer">
+  <aside id="drawer" class="drawer" role="navigation" aria-label="Menu">
     <div class="drawer-head">
       <div class="brand-box">
         <span id="drawerBrand" class="brand-name" style="color:var(--teal);font-size:15px;"></span>
@@ -553,7 +555,7 @@
           <div id="drawerUserName" style="font-size:12.5px;font-weight:900;"></div>
           <div id="drawerUserRole" class="muted-sm" style="color:var(--teal);"></div>
         </div>
-        <span class="pill mono">v40</span>
+        <span class="pill mono">v43</span>
       </div>
       <button type="button" id="btnLogout" class="btn danger sm" onclick="Kora.ui.doLogout()"></button>
     </div>
@@ -569,7 +571,7 @@
             <span id="topBrand" class="brand-name"></span>
             <select id="branchScope" class="scope-inline" onchange="Kora.ui.changeBranchScope(this.value)"></select>
           </div>
-          <button type="button" id="syncPill" class="sync-pill" onclick="Kora.ui.syncNow()"></button>
+          <button type="button" id="syncPill" class="sync-pill" onclick="Kora.ui.openSyncQueueModal()"></button>
           <button type="button" id="btnSearchTop" class="icon-btn" onclick="Kora.ui.toggleSearch()"></button>
           <button type="button" id="btnPrivacyEye" class="icon-btn" onclick="Kora.ui.togglePrivacyBlur()"></button>
           <button type="button" id="btnNotifBell" class="icon-btn" onclick="KoraTrade.openNotificationCenter()"></button>
@@ -592,11 +594,11 @@
 
     <div id="subTabsBar" class="subtabs"></div>
     <main id="viewRoot" class="viewport"></main>
-    <nav id="bottomNav" class="bottom-nav"></nav>
+    <nav id="bottomNav" class="bottom-nav" role="tablist" aria-label="Primary Navigation"></nav>
   </div>
 
-  <!-- Primary Modal (Does NOT close accidentally when dragging signature/selection!) -->
-  <div id="mainModal" class="modal-bg">
+  <!-- Primary Modal (WCAG 2.2 AA Dialog + Swipe-Down Sheet) -->
+  <div id="mainModal" class="modal-bg" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <div class="modal-card">
       <div class="modal-head">
         <span id="modalTitle"></span>
@@ -608,7 +610,7 @@
   </div>
 
   <!-- Item Picker Modal (Stacks cleanly above mainModal!) -->
-  <div id="pickerModal" class="modal-bg">
+  <div id="pickerModal" class="modal-bg" role="dialog" aria-modal="true" aria-labelledby="pickerTitle">
     <div class="modal-card">
       <div class="modal-head">
         <span id="pickerTitle"></span>
@@ -620,7 +622,7 @@
   </div>
 
   <!-- Stacked Security PIN Modal (NEVER wipes active Sale/Edit modal behind it!) -->
-  <div id="pinModal" class="modal-bg">
+  <div id="pinModal" class="modal-bg" role="dialog" aria-modal="true" aria-labelledby="pinModalTitle">
     <div class="modal-card" style="max-width:340px;">
       <div class="modal-head">
         <span id="pinModalTitle"></span>
@@ -663,6 +665,35 @@
     let lastNonTallyTab = 'warehouse';
     let lastScrollByTab = {};
     let searchOpen = false;
+    let searchDebounceTimer = null;
+    let lastFocusedEl = null;
+
+    // Popup-Free Hidden Print Iframe (Works cleanly on Mobile PWA, Chrome, Safari & Play Store WebView)
+    function printHtml(docHtml, title = 'Kora Stock') {
+      const safeHtml = String(docHtml || '');
+      if (!safeHtml) return;
+      document.getElementById('koraPrintFrame')?.remove();
+      const iframe = document.createElement('iframe');
+      iframe.id = 'koraPrintFrame';
+      iframe.setAttribute('aria-hidden', 'true');
+      iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;pointer-events:none;';
+      const fullDoc = /<!doctype|<html/i.test(safeHtml)
+        ? safeHtml
+        : `<!DOCTYPE html><html lang="${K.state.lang}"><head><meta charset="utf-8"><title>${K.esc(title)}</title><style>@page{margin:12mm;}body{margin:0;padding:12px;background:#fff;color:#0f172a;font-family:system-ui,Arial,sans-serif;}</style></head><body>${safeHtml}</body></html>`;
+      iframe.onload = () => {
+        setTimeout(() => {
+          try {
+            iframe.contentWindow?.focus();
+            iframe.contentWindow?.print();
+          } catch {
+            toast(K.L('ህትመት አልተሳካም', 'Print unavailable'), 'warn');
+          }
+          setTimeout(() => iframe.remove(), 2500);
+        }, 120);
+      };
+      iframe.srcdoc = fullDoc;
+      document.body.appendChild(iframe);
+    }
 
     // -------------------------------------------------------------------------
     // Theme, Toast, Busy Guard & Icons
@@ -692,6 +723,8 @@
       document.querySelectorAll('.toast').forEach((e) => e.remove());
       const el = document.createElement('div');
       el.className = 'toast' + (kind ? ' ' + kind : '');
+      el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
+      el.setAttribute('aria-live', kind === 'err' ? 'assertive' : 'polite');
       el.style.display = 'flex';
       el.style.alignItems = 'center';
       const sp = document.createElement('span');
@@ -725,10 +758,18 @@
     // Modals, Picker, Stacked PIN Verification & Signature Pad
     // -------------------------------------------------------------------------
     function openModal(title, bodyHtml, footHtml = '') {
+      if (!document.getElementById('mainModal')?.classList.contains('open')) {
+        lastFocusedEl = document.activeElement;
+      }
       document.getElementById('modalTitle').textContent = title || '';
       document.getElementById('modalBody').innerHTML = bodyHtml || '';
       document.getElementById('modalFoot').innerHTML = footHtml || '';
-      document.getElementById('mainModal').classList.add('open'); ensureBackGuard();
+      const mm = document.getElementById('mainModal');
+      mm.classList.add('open'); ensureBackGuard();
+      setTimeout(() => {
+        const first = mm.querySelector('input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])');
+        if (first && document.activeElement && !mm.contains(document.activeElement)) first.focus({ preventScroll: true });
+      }, 40);
     }
 
     function closeModal() {
@@ -736,6 +777,10 @@
       document.getElementById('mainModal').classList.remove('open');
       document.getElementById('modalBody').innerHTML = '';
       document.getElementById('modalFoot').innerHTML = '';
+      if (lastFocusedEl && typeof lastFocusedEl.focus === 'function' && document.contains(lastFocusedEl)) {
+        try { lastFocusedEl.focus({ preventScroll: true }); } catch {}
+      }
+      lastFocusedEl = null;
     }
 
     function openPicker(onSelect) {
@@ -815,7 +860,7 @@
         } catch { ok = false; }
       } else {
         const me = K.curUser();
-        ok = K.state.users.some((u) => String(u.pin) === pin && (pinRequireOwner ? u.roleKey === 'owner' : (K.sameId(u.id, me.id) || u.roleKey === 'owner')));
+        ok = K.state.users.some((u) => K.verifyUserPin(u, pin) && (pinRequireOwner ? u.roleKey === 'owner' : (K.sameId(u.id, me.id) || u.roleKey === 'owner')));
       }
 
       if (!ok) {
@@ -963,7 +1008,7 @@
       }
 
       const chosenId = document.getElementById('selGateUser')?.value;
-      const u = K.state.users.find((x) => K.sameId(x.id, chosenId) && String(x.pin) === pin);
+      const u = K.state.users.find((x) => K.sameId(x.id, chosenId) && K.verifyUserPin(x, pin));
       if (!u) {
         K.vib([50, 30, 50]);
         const nextCnt = Number(lockInfo.count || 0) + 1;
@@ -1027,19 +1072,30 @@
       if (K.state.activeMainTab === 'setup:market') K.state.activeMainTab = 'market';
       if (!K.canAccessMainTab(K.state.activeMainTab)) K.state.activeMainTab = 'dashboard';
 
+      const setAria = (id, lbl) => { const el = document.getElementById(id); if (el) { el.setAttribute('aria-label', lbl); el.setAttribute('title', lbl); } };
       document.getElementById('btnOpenDrawer').innerHTML = K.ico('menu', 'ic-sm');
+      setAria('btnOpenDrawer', K.L('ምናሌ ክፈት', 'Open Menu'));
       document.getElementById('btnCloseDrawer').innerHTML = K.ico('close', 'ic-sm');
+      setAria('btnCloseDrawer', K.t('close'));
       document.getElementById('btnCloseModal').innerHTML = K.ico('close', 'ic-sm');
+      setAria('btnCloseModal', K.t('close'));
       document.getElementById('btnClosePicker').innerHTML = K.ico('close', 'ic-sm');
+      setAria('btnClosePicker', K.t('close'));
       document.getElementById('btnClosePin').innerHTML = K.ico('close', 'ic-sm');
+      setAria('btnClosePin', K.t('close'));
       document.getElementById('btnClrSearch').innerHTML = K.ico('close', 'ic-xs');
+      setAria('btnClrSearch', K.t('clear'));
+      setAria('branchScope', K.t('mBranches'));
       document.getElementById('globalSearch').placeholder = typeof K.getSearchPlaceholder === 'function' ? K.getSearchPlaceholder() : K.t('searchPh');
+      document.getElementById('globalSearch').setAttribute('aria-label', K.L('ፈልግ', 'Search'));
       renderTopTitle();
       syncSearchUI();
 
       const eyeBtn = document.getElementById('btnPrivacyEye');
       eyeBtn.innerHTML = K.ico(K.state.privacyBlur ? 'eyeOff' : 'eye', 'ic-xs');
       eyeBtn.classList.toggle('on', Boolean(K.state.privacyBlur));
+      eyeBtn.setAttribute('aria-pressed', K.state.privacyBlur ? 'true' : 'false');
+      setAria('btnPrivacyEye', K.state.privacyBlur ? K.L('ቁጥሮችን አሳይ', 'Show Figures') : K.L('ቁጥሮችን ደብቅ (Privacy)', 'Hide Figures (Privacy)'));
 
       renderBell();
       updateSyncPill();
@@ -1086,6 +1142,10 @@
       if (btn) {
         btn.innerHTML = K.ico(searchOpen ? 'close' : 'search', 'ic-xs');
         btn.classList.toggle('on', searchOpen || hasVal);
+        btn.setAttribute('aria-expanded', searchOpen ? 'true' : 'false');
+        const lbl = searchOpen ? K.L('ፍለጋ ዝጋ', 'Close Search') : K.L('ፈልግ', 'Search');
+        btn.setAttribute('aria-label', lbl);
+        btn.setAttribute('title', lbl);
       }
       document.getElementById('btnClrSearch')?.classList.toggle('show', hasVal);
     }
@@ -1095,6 +1155,9 @@
       if (!bell) return;
       const n = KoraTrade?.collectNotifications()?.total || 0;
       bell.innerHTML = `${K.ico('bell', 'ic-xs')}<span id="bellBadge" class="bell-badge ${n > 0 ? 'show' : ''}">${n > 99 ? '99+' : n}</span>`;
+      const bLbl = `${K.t('notifTitle')}${n > 0 ? ` (${n})` : ''}`;
+      bell.setAttribute('aria-label', bLbl);
+      bell.setAttribute('title', bLbl);
     }
 
     function updateSyncPill() {
@@ -1102,11 +1165,39 @@
       const el = document.getElementById('syncPill');
       if (!el) return;
       if (q.length) {
+        const failed = q.filter((j) => j.status === 'failed').length;
         el.style.display = 'inline-flex';
-        el.innerHTML = `${K.ico('cloud', 'ic-xs')}<span>${K.esc(K.t('syncBtn')(q.length))}</span>`;
+        el.style.borderColor = failed ? 'rgba(244,63,94,0.55)' : 'rgba(245,158,11,0.35)';
+        el.style.background = failed ? 'var(--pill-rose-bg)' : 'var(--pill-am-bg)';
+        el.style.color = failed ? 'var(--rose-ink)' : 'var(--amber-ink)';
+        el.innerHTML = `${K.ico('cloud', 'ic-xs')}<span>${K.esc(failed ? `${q.length} (!${failed})` : K.t('syncBtn')(q.length))}</span>`;
       } else {
         el.style.display = 'none';
       }
+    }
+
+    function openSyncQueueModal() {
+      const q = K.api.getQueue();
+      const failed = q.filter((j) => j.status === 'failed').length;
+      const body = q.length ? `
+        <div class="sub-card">
+          <div class="card-row">
+            <span class="pill amber">${K.esc(K.L('በመጠባበቅ ላይ', 'Pending'))}: ${q.length - failed}</span>
+            <span class="pill ${failed ? 'rose' : 'emerald'}">${K.esc(K.L('ያልተሳኩ', 'Failed'))}: ${failed}</span>
+          </div>
+          ${q.map((j) => `
+            <div class="notif-item ${j.status === 'failed' ? 'rose' : 'warn'}">
+              <div style="min-width:0;flex:1;">
+                <b style="font-size:12px;">${K.esc(j.label || j.rpcName)}</b>
+                <div class="muted-sm mono">${K.esc(j.status === 'failed' ? (j.lastError || 'FAILED') : K.L('ለመላክ ዝግጁ', 'Queued'))}</div>
+              </div>
+              <button type="button" class="icon-btn sm" style="color:var(--rose);" onclick="Kora.ui.discardSyncJob('${K.escJs(j.id)}')">${K.ico('trash', 'ic-xs')}</button>
+            </div>`).join('')}
+        </div>` : `<div class="sub-card" style="text-align:center;color:var(--emerald);padding:18px;">${K.esc(K.t('syncedOk'))}</div>`;
+
+      openModal(K.L('የክላውድ ማመሳሰያ ዝርዝር (Sync Queue)', 'Cloud Sync Queue'), body, `
+        ${failed ? `<button type="button" class="btn amber" onclick="Kora.ui.retryFailedSync()">${K.esc(K.L('ያልተሳኩትን ድገም', 'Retry Failed'))}</button>` : `<button type="button" class="btn muted" onclick="Kora.ui.closeModal()">${K.esc(K.t('close'))}</button>`}
+        <button type="button" class="btn teal" onclick="Kora.ui.syncNow(true)">${K.ico('cloud', 'ic-xs')}<span>${K.esc(K.L('አሁን ላክ', 'Sync Now'))}</span></button>`);
     }
 
     function renderBranchScope() {
@@ -1192,7 +1283,7 @@
       // Dynamic column count (zero empty right-hand gap for 3/4-tab roles!)
       nav.style.gridTemplateColumns = `repeat(${tabs.length}, 1fr)`;
       nav.innerHTML = tabs.map((tb) => `
-        <button type="button" class="nav-btn ${K.state.activeMainTab === tb.k ? 'active' : ''}" onclick="Kora.ui.switchMainTab('${tb.k}')">
+        <button type="button" role="tab" aria-selected="${K.state.activeMainTab === tb.k ? 'true' : 'false'}" class="nav-btn ${K.state.activeMainTab === tb.k ? 'active' : ''}" onclick="Kora.ui.switchMainTab('${tb.k}')">
           <span class="nav-ico-wrap">${K.ico(tb.ico, 'ic-sm')}${tb.badge ? `<span class="nav-badge">${tb.badge > 99 ? '99+' : tb.badge}</span>` : ''}</span>
           <span>${K.esc(tb.lbl)}</span>
         </button>`).join('');
@@ -1273,11 +1364,15 @@
       }
     }
 
+    let lastRenderedRoute = '';
     function renderView() {
       syncShellFocusMode();
       const root = document.getElementById('viewRoot');
       const main = K.state.activeMainTab;
       const sub = K.state.activeSubTab[main];
+      const routeSig = `${main}:${sub || ''}`;
+      const routeChanged = routeSig !== lastRenderedRoute;
+      lastRenderedRoute = routeSig;
       if (main === 'dashboard') KoraTrade.renderDashboard(sub, root);
       else if (main === 'trade') KoraTrade.renderTrade(sub, root);
       else if (main === 'warehouse') KoraOps.renderWarehouse(sub, root);
@@ -1285,6 +1380,11 @@
       else if (main === 'tally') KoraOps.renderTally(sub, root);
       else if (main === 'dispatch') KoraOps.renderDispatch(sub, root);
       else if (main.startsWith('setup:')) KoraAdmin.renderSetupPage(main.slice(6), root);
+      if (routeChanged && root && main !== 'tally') {
+        root.classList.remove('ks-anim');
+        void root.offsetWidth;
+        root.classList.add('ks-anim');
+      }
     }
 
     // -------------------------------------------------------------------------
@@ -1378,6 +1478,29 @@
       if (searchOpen) { K.ui.closeSearch(); return; }
     });
 
+    // Global Keyboard Accessibility: Escape closes topmost overlay + Tab Focus Trap inside active modal
+    document.addEventListener('keydown', (e) => {
+      const topModal = ['pinModal', 'pickerModal', 'mainModal']
+        .map((id) => document.getElementById(id))
+        .find((el) => el && el.classList.contains('open'));
+      if (e.key === 'Escape') {
+        if (topModal?.id === 'pinModal') { closePinModal(); return; }
+        if (topModal?.id === 'pickerModal') { closePicker(); return; }
+        if (topModal?.id === 'mainModal') { closeModal(); return; }
+        if (document.getElementById('drawer')?.classList.contains('open')) { closeDrawer(); return; }
+        if (KoraGrid?.isOpen()) { KoraGrid.close(); return; }
+        if (searchOpen) { K.ui.closeSearch(); return; }
+      }
+      if (e.key === 'Tab' && topModal) {
+        const focusables = Array.from(topModal.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'))
+          .filter((el) => el.offsetParent !== null);
+        if (!focusables.length) return;
+        const first = focusables[0], last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
+    });
+
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
       deferredInstall = e;
@@ -1387,7 +1510,7 @@
 
     // Expose unified UI controller
     K.ui = {
-      toast, withBusy, openModal, closeModal, openPicker, closePicker, renderPickerList, selectPicker,
+      toast, withBusy, printHtml, openModal, closeModal, openPicker, closePicker, renderPickerList, selectPicker,
       verifyPin, closePinModal, confirmPinModal, initSigPad, clearSig, readSig,
       renderAll, renderView, renderBottomNav, renderSubTabs, openDrawer, closeDrawer, switchMainTab, switchSubTab, openSetup, openTallyFromWarehouse, exitTallyFocus, ensureBackGuard,
       setLoginMode, toggleEye, doLogin, doLogout,
@@ -1433,6 +1556,12 @@
         K.saveState();
         renderAll();
       },
+      setCategoryFilter(cat) {
+        K.vib(10);
+        K.state.categoryFilter = cat || 'ALL';
+        K.saveState();
+        renderView();
+      },
       toggleSearch() {
         K.vib(12);
         if (searchOpen) { this.closeSearch(); return; }
@@ -1451,19 +1580,38 @@
       },
       onSearch(val) {
         document.getElementById('btnClrSearch')?.classList.toggle('show', Boolean(val.trim()));
-        renderView();
+        if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = setTimeout(() => {
+          searchDebounceTimer = null;
+          renderView();
+        }, 140);
       },
       clearSearch() {
+        if (searchDebounceTimer) { clearTimeout(searchDebounceTimer); searchDebounceTimer = null; }
         const el = document.getElementById('globalSearch');
         if (el) el.value = '';
         document.getElementById('btnClrSearch')?.classList.remove('show');
         el?.focus();
         renderView();
       },
-      async syncNow() {
+      openSyncQueueModal,
+      async syncNow(fromModal = false) {
         const res = await K.api.syncQueue();
         if (res.synced > 0) toast(K.t('syncedOk'), 'ok');
+        else if (!navigator.onLine) toast(K.t('offlineQueued'), 'warn');
         updateSyncPill();
+        if (fromModal) openSyncQueueModal();
+      },
+      async retryFailedSync() {
+        const res = await K.api.retryFailedJobs();
+        if (res.synced > 0) toast(K.t('syncedOk'), 'ok');
+        updateSyncPill();
+        openSyncQueueModal();
+      },
+      discardSyncJob(id) {
+        K.api.discardJob(id);
+        updateSyncPill();
+        openSyncQueueModal();
       },
       async installPwa() {
         if (!deferredInstall) return;
@@ -1497,7 +1645,7 @@
           if (!nw) return;
           nw.addEventListener('statechange', () => {
             if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-              document.getElementById('swUpdateTxt').textContent = K.L('አዲስ እትም (v40) ዝግጁ ነው', 'New version (v40) ready');
+              document.getElementById('swUpdateTxt').textContent = K.L('አዲስ እትም (v43) ዝግጁ ነው', 'New version (v43) ready');
               document.getElementById('swUpdateBar').classList.add('show');
             }
           });

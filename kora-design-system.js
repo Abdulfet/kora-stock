@@ -1,5 +1,5 @@
 // =============================================================================
-// ኮራ ስቶክ (Kora Stock v40) — Native Design System, Accessibility, History Stack,
+// ኮራ ስቶክ (Kora Stock v43) — Native Design System, Accessibility, History Stack,
 // Swipe-Exit & UX Resilience Layer (kora-design-system.js)
 // • 100% Native to [data-theme="dark"|"light"] & window.Kora (Zero Theme Clashes)
 // • Completes missing KoraGrid selection/action CSS (.kg-sel, .kg-pdf-bar, .kg-adj)
@@ -222,7 +222,7 @@
 
   let inflight = 0;
   function installNetworkUX() {
-    if (global._ksNetUxDone || typeof global.fetch !== 'function') return;
+    if (global._ksNetUxDone) return;
     global._ksNetUxDone = true;
 
     let bar = document.getElementById('ksTopLoader');
@@ -232,29 +232,27 @@
       document.body.appendChild(bar);
     }
 
-    const origFetch = global.fetch.bind(global);
-    global.fetch = function () {
-      inflight++;
-      bar.classList.add('active');
-      return origFetch.apply(global, arguments)
-        .then((res) => {
-          if (res && res.status >= 500) {
+    // Decoupled K.api Telemetry Subscriber (Zero global window.fetch monkey-patching!)
+    const K = getK();
+    if (K?.api && typeof K.api.on === 'function') {
+      K.api.on((ev, detail) => {
+        if (ev === 'net_start') {
+          inflight++;
+          bar.classList.add('active');
+        } else if (ev === 'net_end') {
+          inflight = Math.max(0, inflight - 1);
+          if (inflight === 0) bar.classList.remove('active');
+        } else if (ev === 'net_error') {
+          if (!navigator.onLine) { syncOfflineBanner(); return; }
+          if (detail && detail.status >= 500) {
             showError({
               message: L('የአገልጋይ ግንኙነት ችግር ተከስቷል። ደግመው ይሞክሩ።', 'Server connection error. Please retry.'),
               onRetry: () => getK()?.ui?.renderAll()
             });
           }
-          return res;
-        })
-        .catch((err) => {
-          if (!navigator.onLine) syncOfflineBanner();
-          throw err;
-        })
-        .finally(() => {
-          inflight = Math.max(0, inflight - 1);
-          if (inflight === 0) bar.classList.remove('active');
-        });
-    };
+        }
+      });
+    }
   }
 
   function syncOfflineBanner() {
@@ -292,9 +290,62 @@
     shell.insertBefore(el, viewRoot);
   }
 
+  function installModalSwipeDown() {
+    if (global._ksModalSwipeDone) return;
+    global._ksModalSwipeDone = true;
+
+    let dragging = false, card = null, modalBg = null, startY = 0, lastDy = 0;
+
+    document.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const bg = e.target?.closest?.('.modal-bg.open');
+      const mc = e.target?.closest?.('.modal-card');
+      if (!bg || !mc) return;
+      if (e.target.closest('canvas, input, textarea, select, .kops-picker-map')) return;
+      const body = mc.querySelector('.modal-body');
+      const onHead = Boolean(e.target.closest('.modal-head')) || (t.clientY - mc.getBoundingClientRect().top <= 52);
+      if (!onHead && body && body.scrollTop > 2) return;
+      dragging = true; card = mc; modalBg = bg; startY = t.clientY; lastDy = 0;
+      card.style.transition = 'none';
+    }, { passive: true });
+
+    document.addEventListener('touchmove', (e) => {
+      if (!dragging || !card || e.touches.length !== 1) return;
+      const dy = e.touches[0].clientY - startY;
+      if (dy <= 0) { card.style.transform = ''; lastDy = 0; return; }
+      lastDy = dy;
+      card.style.transform = `translateY(${Math.min(dy, 260)}px)`;
+    }, { passive: true });
+
+    const endDrag = () => {
+      if (!dragging || !card) return;
+      const dy = lastDy, bg = modalBg, mc = card;
+      dragging = false; card = null; modalBg = null; lastDy = 0;
+      mc.style.transition = 'transform 0.18s ease';
+      if (dy >= 92 && bg) {
+        mc.style.transform = 'translateY(100%)';
+        const K = getK();
+        K?.vib(12);
+        setTimeout(() => {
+          mc.style.transition = ''; mc.style.transform = '';
+          if (bg.id === 'pinModal') K?.ui?.closePinModal?.();
+          else if (bg.id === 'pickerModal') K?.ui?.closePicker?.();
+          else if (bg.id === 'mainModal') K?.ui?.closeModal?.();
+        }, 150);
+      } else {
+        mc.style.transform = '';
+        setTimeout(() => { mc.style.transition = ''; }, 180);
+      }
+    };
+    document.addEventListener('touchend', endDrag, { passive: true });
+    document.addEventListener('touchcancel', endDrag, { passive: true });
+  }
+
   function boot() {
     injectDesignSystemCss();
     installSwipeExit();
+    installModalSwipeDown();
     installNetworkUX();
     syncOfflineBanner();
     if (!global._ksOnlineHooked) {
@@ -307,11 +358,12 @@
   global.KoraUX = {
     showError,
     clearError: () => document.getElementById('ksInlineErr')?.remove(),
-    emptyHtml: (title, desc = '') => `
+    emptyHtml: (title, desc = '', actionHtml = '') => `
       <div class="ks-empty-box">
         <div class="ks-empty-ico">${UX_SVG.emptyBox}</div>
         <b>${escHtml(title || L('ምንም መረጃ የለም', 'No records found'))}</b>
         ${desc ? `<div class="muted-sm">${escHtml(desc)}</div>` : ''}
+        ${actionHtml ? `<div style="margin-top:4px;">${actionHtml}</div>` : ''}
       </div>`,
     skeletonHtml: (rows = 3) => `
       <div style="display:flex;flex-direction:column;gap:8px;">

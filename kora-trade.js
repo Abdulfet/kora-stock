@@ -20,6 +20,8 @@
   let purDraft = null;
   let finApproveDraft = null;
   let proformaDraft = null;
+  let tradeListLimit = { sales: 50, purchases: 50, credit: 50 };
+  let lastTradeFilterSig = '';
 
   const isCreditMethod = (m) => m === K.I18N.am.creditMethod || m === K.I18N.en.creditMethod;
 
@@ -274,26 +276,35 @@
     const canProfit = K.hasPerm('profit');
     const negProfStyle = f.netProfit < 0 ? 'color:var(--rose);' : '';
 
+    const showHeroWorth = canBanks && canCost && canProfit;
     root.innerHTML = `
-      <div class="kpi-grid">
-        <div class="kpi teal">
-          <span class="kpi-lbl">${K.esc(K.t('cashVal'))}</span>
-          <span class="kpi-val${priv}">${canBanks ? K.esc(K.fmtMoney(f.cashEnd)) : K.esc(K.t('hiddenVal'))}</span>
+      <div class="hero-card">
+        <div class="hero-top">
+          <div>
+            <div class="hero-lbl">${K.esc(showHeroWorth ? K.t('netWorth') : K.t('stockVal'))}</div>
+            <div class="hero-val${priv}">${showHeroWorth ? K.esc(K.fmtMoney(f.netWorth)) : (canCost ? K.esc(K.fmtMoney(f.stockCost)) : `${K.fmtNum(f.stockUnits)} ${K.esc(K.L('ፍሬ', 'units'))}`)}</div>
+          </div>
+          <span class="pill teal">${K.esc(K.fmtDateDisplay(K.todayEatIso()))}</span>
         </div>
-        <div class="kpi primary">
-          <span class="kpi-lbl">${K.esc(K.t('stockVal'))}</span>
-          <span class="kpi-val${priv}">${canCost ? K.esc(K.fmtMoney(f.stockCost)) : `${K.fmtNum(f.stockUnits)}`}</span>
-          <span class="muted-sm">${K.fmtNum(f.stockUnits)} ${K.esc(K.L('ፍሬ', 'units'))} · ${K.state.inventory.length} ${K.esc(K.L('ዓይነት', 'SKUs'))}</span>
+        <div class="hero-meta">
+          <div class="hero-stat">
+            <span class="hero-stat-l">${K.esc(K.t('cashVal'))}</span>
+            <span class="hero-stat-v${priv}" style="color:var(--teal-ink);">${canBanks ? K.esc(K.fmtMoney(f.cashEnd)) : K.esc(K.t('hiddenVal'))}</span>
+          </div>
+          <div class="hero-stat">
+            <span class="hero-stat-l">${K.esc(K.t('stockVal'))}</span>
+            <span class="hero-stat-v${priv}">${canCost ? K.esc(K.fmtMoney(f.stockCost)) : `${K.fmtNum(f.stockUnits)} · ${K.state.inventory.length}`}</span>
+          </div>
+          <div class="hero-stat">
+            <span class="hero-stat-l">${K.esc(K.t('netProfit'))}</span>
+            <span class="hero-stat-v${priv}" style="color:${f.netProfit < 0 ? 'var(--rose-ink)' : 'var(--emerald-ink)'};">${canProfit ? K.esc(K.fmtMoney(f.netProfit)) : K.esc(K.t('hiddenVal'))}</span>
+          </div>
         </div>
-        <div class="kpi ${f.netProfit < 0 ? 'rose' : 'emerald'}">
-          <span class="kpi-lbl">${K.esc(K.t('netProfit'))}</span>
-          <span class="kpi-val${priv}" style="${negProfStyle}">${canProfit ? K.esc(K.fmtMoney(f.netProfit)) : K.esc(K.t('hiddenVal'))}</span>
-        </div>
-        <div class="kpi amber">
-          <span class="kpi-lbl">${K.esc(K.t('netWorth'))}</span>
-          <span class="kpi-val${priv}">${(canBanks && canCost && canProfit) ? K.esc(K.fmtMoney(f.netWorth)) : K.esc(K.t('hiddenVal'))}</span>
-          ${canBanks ? `<span class="muted-sm${priv}">${K.esc(K.L('ተሰብሳቢ', 'Rec'))} +${K.fmtNum(f.recTot)} / ${K.esc(K.L('ተከፋይ', 'Pay'))} -${K.fmtNum(f.payTot)}</span>` : ''}
-        </div>
+        ${canBanks ? `
+          <div class="card-row muted-sm" style="padding-top:2px;">
+            <span class="${priv}">${K.esc(K.L('ተሰብሳቢ', 'Receivable'))}: <b class="mono" style="color:var(--emerald-ink);">+${K.fmtNum(f.recTot)}</b></span>
+            <span class="${priv}">${K.esc(K.L('ተከፋይ', 'Payable'))}: <b class="mono" style="color:var(--rose-ink);">-${K.fmtNum(f.payTot)}</b></span>
+          </div>` : ''}
       </div>
 
       ${n.total > 0 ? `
@@ -313,15 +324,12 @@
         </div>` : ''}
 
       <div class="card">
-        <div class="card-row">
-          <b>${K.esc(K.L('ፈጣን ሥራዎች', 'Quick Actions'))}</b>
-          <span class="pill">${K.esc(K.fmtDateDisplay(K.todayEatIso()))}</span>
-        </div>
+        <b style="font-size:13px;">${K.esc(K.L('ፈጣን ሥራዎች', 'Quick Actions'))}</b>
         <div class="quick-grid">
-          ${K.hasPerm('sellPrice') ? `<button type="button" class="btn teal" onclick="KoraTrade.openSaleModal()">${K.ico('plus', 'ic-sm')}<span>${K.esc(K.t('newSale'))}</span></button>` : ''}
-          ${(K.hasPerm('costPrice') || K.hasPerm('banks')) ? `<button type="button" class="btn primary" onclick="KoraTrade.openPurchaseModal()">${K.ico('plus', 'ic-sm')}<span>${K.esc(K.t('newPurchase'))}</span></button>` : ''}
-          <button type="button" class="btn muted" onclick="KoraGrid.open('stock','daily')">${K.ico('table', 'ic-sm')}<span>${K.esc(K.L('የክምችት ሠንጠረዥ', 'Stock Sheet'))}</span></button>
-          ${(K.hasPerm('banks') || K.hasPerm('sellPrice')) ? `<button type="button" class="btn muted" onclick="KoraGrid.open('finance','cashflow')">${K.ico('bank', 'ic-sm')}<span>${K.esc(K.L('የሂሳብ ሠንጠረዥ', 'Finance Sheet'))}</span></button>` : ''}
+          ${K.hasPerm('sellPrice') ? `<button type="button" class="qa-tile" onclick="KoraTrade.openSaleModal()"><span class="qa-ico teal">${K.ico('plus', 'ic-sm')}</span><span>${K.esc(K.t('newSale'))}</span></button>` : ''}
+          ${(K.hasPerm('costPrice') || K.hasPerm('banks')) ? `<button type="button" class="qa-tile" onclick="KoraTrade.openPurchaseModal()"><span class="qa-ico primary">${K.ico('plus', 'ic-sm')}</span><span>${K.esc(K.t('newPurchase'))}</span></button>` : ''}
+          <button type="button" class="qa-tile" onclick="KoraGrid.open('stock','daily')"><span class="qa-ico emerald">${K.ico('table', 'ic-sm')}</span><span>${K.esc(K.L('የክምችት ሠንጠረዥ', 'Stock Sheet'))}</span></button>
+          ${(K.hasPerm('banks') || K.hasPerm('sellPrice')) ? `<button type="button" class="qa-tile" onclick="KoraGrid.open('finance','cashflow')"><span class="qa-ico amber">${K.ico('bank', 'ic-sm')}</span><span>${K.esc(K.L('የሂሳብ ሠንጠረዥ', 'Finance Sheet'))}</span></button>` : ''}
         </div>
       </div>
 
@@ -536,6 +544,7 @@
     const cfg = K.state.analyticsCfg || { windowDays: 30, leadDays: 7, coverDays: 21 };
     let data = computeLocalAnalytics();
     if (K.api.getToken() && navigator.onLine) {
+      if (global.KoraUX) root.innerHTML = global.KoraUX.skeletonHtml(4);
       try {
         const live = await K.api.getSmartAnalytics({
           branchId: getBranchUuidByName(K.state.branchScope),
@@ -629,6 +638,11 @@
     const br = K.state.branchScope;
     const q = (document.getElementById('globalSearch')?.value || '').trim().toLowerCase();
     const priv = K.state.privacyBlur ? ' priv-blur' : '';
+    const fSig = `${sub}|${br}|${q}`;
+    if (fSig !== lastTradeFilterSig) {
+      lastTradeFilterSig = fSig;
+      tradeListLimit[sub] = 50;
+    }
 
     if (sub === 'sales') {
       const grpMap = new Map();
@@ -663,7 +677,7 @@
           <span class="pill">${K.fmtNum(list.length)}</span>
         </div>
         <div class="cards-grid">
-          ${list.map((g) => {
+          ${list.slice(0, tradeListLimit.sales || 50).map((g) => {
             const isV = g.lines.every((l) => l.status === 'void');
             const hasPend = !isV && g.lines.some((l) => l.fulfillmentStatus === 'PENDING_LOAD' || l.fulfillmentStatus === 'PARTIAL');
             const isPart = !isV && g.lines.some((l) => l.fulfillmentStatus === 'PARTIAL');
@@ -690,7 +704,8 @@
                   ${K.hasPerm('editVoid') ? `<button type="button" class="btn sm ${isV ? 'primary' : 'danger'}" onclick="KoraTrade.toggleSaleVoid('${K.escJs(g.invNo)}')">${K.esc(isV ? K.t('unvoidWord') : K.t('voidWord'))}</button>` : ''}
                 </div>
               </div>`;
-          }).join('') || `<div class="card" style="text-align:center;color:var(--muted);">${K.esc(K.t('noData'))}</div>`}
+          }).join('') || `<div style="grid-column:1/-1;">${global.KoraUX ? global.KoraUX.emptyHtml(K.t('noData'), '', K.hasPerm('sellPrice') ? `<button type="button" class="btn teal sm" onclick="KoraTrade.openSaleModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.t('newSale'))}</span></button>` : '') : K.esc(K.t('noData'))}</div>`}
+          ${list.length > (tradeListLimit.sales || 50) ? `<button type="button" class="btn muted sm" style="grid-column:1/-1;" onclick="KoraTrade.loadMoreTrade('sales')">${K.esc(K.L(`ተጨማሪ አሳይ (${Math.min(list.length, tradeListLimit.sales || 50)}/${list.length})`, `Load More (${Math.min(list.length, tradeListLimit.sales || 50)}/${list.length})`))}</button>` : ''}
         </div>`;
       return;
     }
@@ -723,11 +738,15 @@
               </div>`).join('')}
           </div>` : ''}
         <div class="cards-grid">
-          ${list.map((p) => `
-            <div class="card">
+          ${list.slice(0, tradeListLimit.purchases || 50).map((p) => {
+            const isV = p.status === 'void';
+            const stCls = isV ? 'rose' : (p.status === 'pending' ? 'amber' : 'emerald');
+            const stLbl = isV ? K.t('voidWord') : (p.status === 'pending' ? K.t('pendingInbound') : p.branch);
+            return `
+            <div class="card" style="${isV ? 'opacity:0.6;border-color:rgba(244,63,94,0.4);' : ''}">
               <div class="card-row">
                 <b class="mono" style="color:var(--primary);">${K.esc(p.purNo)}</b>
-                <span class="pill ${p.status === 'pending' ? 'amber' : 'emerald'}">${K.esc(p.status === 'pending' ? K.t('pendingInbound') : p.branch)}</span>
+                <span class="pill ${stCls}">${K.esc(stLbl)}</span>
               </div>
               <b>${K.esc(p.supplier)}</b>
               <div class="muted-sm">${K.esc(p.itemName)} · ${K.fmtNum(p.qty)} ${K.esc(p.unit)}</div>
@@ -736,8 +755,13 @@
                 ${K.hasPerm('costPrice') ? `<span class="pill${priv}">${K.esc(K.t('costPrice'))}: ${K.fmtNum(p.landedUnit)}</span>` : ''}
               </div>
               <div class="muted-sm">${K.esc((p.payments || []).map((x) => `${x.method}: ${K.fmtNum(x.amount)}`).join(' · '))} · ${K.esc(K.fmtDateDisplay(p.date))}</div>
-              ${p.status === 'pending' ? `<button type="button" class="btn emerald sm" onclick="KoraTrade.receivePendingPurchase('${K.escJs(p.id)}')">${K.esc(K.t('receiveNow'))}</button>` : ''}
-            </div>`).join('') || `<div class="card" style="text-align:center;color:var(--muted);">${K.esc(K.t('noData'))}</div>`}
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                ${p.status === 'pending' ? `<button type="button" class="btn emerald sm" onclick="KoraTrade.receivePendingPurchase('${K.escJs(p.id)}')">${K.esc(K.t('receiveNow'))}</button>` : ''}
+                ${K.hasPerm('editVoid') ? `<button type="button" class="btn sm ${isV ? 'soft-primary' : 'danger'}" onclick="KoraTrade.togglePurchaseVoid('${K.escJs(p.purNo)}')">${K.esc(isV ? K.t('unvoidWord') : K.t('voidWord'))}</button>` : ''}
+              </div>
+            </div>`;
+          }).join('') || `<div style="grid-column:1/-1;">${global.KoraUX ? global.KoraUX.emptyHtml(K.t('noData'), '', `<button type="button" class="btn primary sm" onclick="KoraTrade.openPurchaseModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.t('newPurchase'))}</span></button>`) : K.esc(K.t('noData'))}</div>`}
+          ${list.length > (tradeListLimit.purchases || 50) ? `<button type="button" class="btn muted sm" style="grid-column:1/-1;" onclick="KoraTrade.loadMoreTrade('purchases')">${K.esc(K.L(`ተጨማሪ አሳይ (${Math.min(list.length, tradeListLimit.purchases || 50)}/${list.length})`, `Load More (${Math.min(list.length, tradeListLimit.purchases || 50)}/${list.length})`))}</button>` : ''}
         </div>`;
       return;
     }
@@ -771,7 +795,7 @@
         <span class="pill">${K.fmtNum(list.length)}</span>
       </div>
       <div class="cards-grid">
-        ${list.map((c) => {
+        ${list.slice(0, tradeListLimit.credit || 50).map((c) => {
           const rem = K.round2(Math.max(0, c.total - c.paid));
           const isOver = rem > 0 && c.dueDate && c.dueDate < today;
           const isRec = c.type === 'receivable';
@@ -795,7 +819,8 @@
                   ${isRec ? `<button type="button" class="btn muted sm" onclick="KoraTrade.remindCreditParty('${K.escJs(c.id)}')">${K.esc(K.t('remind'))}</button>` : ''}
                 </div>` : ''}
             </div>`;
-        }).join('') || `<div class="card" style="text-align:center;color:var(--muted);">${K.esc(K.t('noData'))}</div>`}
+        }).join('') || `<div style="grid-column:1/-1;">${global.KoraUX ? global.KoraUX.emptyHtml(K.t('noData'), '', `<button type="button" class="btn amber sm" onclick="KoraTrade.openCreditModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.t('newCredit'))}</span></button>`) : K.esc(K.t('noData'))}</div>`}
+        ${list.length > (tradeListLimit.credit || 50) ? `<button type="button" class="btn muted sm" style="grid-column:1/-1;" onclick="KoraTrade.loadMoreTrade('credit')">${K.esc(K.L(`ተጨማሪ አሳይ (${Math.min(list.length, tradeListLimit.credit || 50)}/${list.length})`, `Load More (${Math.min(list.length, tradeListLimit.credit || 50)}/${list.length})`))}</button>` : ''}
       </div>`;
   }
 
@@ -863,12 +888,7 @@
   function printSaleReceipt(invNo) {
     const html = buildSaleReceiptHtml(invNo);
     if (!html) return;
-    const w = window.open('', '_blank');
-    if (!w) { K.ui?.toast(K.L('Popup ተዘግቷል', 'Popup blocked'), 'warn'); return; }
-    try { w.opener = null; } catch {}
-    w.document.open();
-    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${K.esc(invNo)}</title><style>body{margin:16px;background:#fff;color:#0f172a;}</style></head><body>${html}<script>window.onload=function(){setTimeout(function(){window.print();},220);};<\/script></body></html>`);
-    w.document.close();
+    K.ui?.printHtml?.(html, invNo);
   }
 
   // ---------------------------------------------------------------------------
@@ -1006,9 +1026,6 @@
   function printProforma(qtnId) {
     const pf = (K.state.quotations || []).find((x) => K.sameId(x.id, qtnId));
     if (!pf) return;
-    const w = window.open('', '_blank');
-    if (!w) { K.ui?.toast(K.L('Popup ተዘግቷል', 'Popup blocked'), 'warn'); return; }
-    try { w.opener = null; } catch {}
     const html = `
       <div style="background:#fff;color:#0f172a;padding:20px;font-family:system-ui,Arial,sans-serif;">
         <h2 style="margin:0 0 4px;">${K.esc(K.getOrgName())} — ${K.esc(K.L('ፕሮፎርማ / የዋጋ ማቅረቢያ', 'PROFORMA INVOICE'))}</h2>
@@ -1020,9 +1037,7 @@
         <div style="text-align:right;margin-top:12px;font-size:15px;font-weight:900;">${K.esc(K.L('ጠቅላላ ድምር', 'Grand Total'))}: ${K.esc(K.fmtMoney(pf.grandTotal))}</div>
         ${pf.note ? `<p style="font-size:11.5px;color:#475569;">${K.esc(pf.note)}</p>` : ''}
       </div>`;
-    w.document.open();
-    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${K.esc(pf.qtnNo)}</title></head><body>${html}<script>window.onload=function(){setTimeout(function(){window.print();},220);};<\/script></body></html>`);
-    w.document.close();
+    K.ui?.printHtml?.(html, pf.qtnNo);
   }
 
   // ---------------------------------------------------------------------------
@@ -1302,6 +1317,10 @@
         });
       }
 
+      K.api.enqueueCloudOp('rpc_post_sale', {
+        p_inv_no: invNo, p_branch: firstBr, p_customer: custName,
+        p_total: tot.grand, p_lines: saleDraft.lines, p_payments: saleDraft.payments, p_date: today
+      }, 'sale_posted', `${K.t('sSales')}: ${invNo}`);
       K.logAudit('SALE_POSTED', invNo, `${custName} · ${K.fmtMoney(tot.grand)}`);
       K.saveState();
       K.ui?.closeModal();
@@ -1718,8 +1737,90 @@
         });
       }
 
+      K.api.enqueueCloudOp('rpc_post_purchase', {
+        p_pur_no: purNo, p_branch: purDraft.branch, p_supplier: supName,
+        p_total: tot.grand, p_lines: purDraft.lines, p_payments: purDraft.payments, p_date: today
+      }, null, `${K.t('sPurchases')}: ${purNo}`);
       K.logAudit('PURCHASE_POSTED', purNo, `${supName} · ${K.fmtMoney(tot.grand)}`);
       K.saveState(); K.ui?.closeModal(); purDraft = null; K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
+    });
+  }
+
+  // Atomic Purchase Void / Restore (Stock Check + Ledger Reversal + Credit/Cash Sync)
+  function togglePurchaseVoid(purNo) {
+    if (!K.isOwner() && !K.hasPerm('editVoid')) { K.ui?.toast(K.t('hiddenVal'), 'err'); return; }
+    const lines = (K.state.purchasesLedger || []).filter((p) => p.purNo === purNo);
+    if (!lines.length) return;
+    if (K.isDateLocked(lines[0].branch, lines[0].date)) { K.ui?.toast(K.t('errPeriodLocked'), 'err'); return; }
+    const makeVoid = lines.some((l) => l.status !== 'void');
+
+    K.ui?.verifyPin(!makeVoid, () => {
+      if (makeVoid) {
+        // Verify enough available stock exists before reversing received purchase lines
+        const needMap = {};
+        lines.forEach((l) => {
+          if (l.status === 'received') {
+            const qty = K.round4(Number(l.baseQty ?? (Number(l.qty || 0) * Number(l.unitFactor || 1))));
+            const k = `${l.branch}|${l.itemId}`;
+            needMap[k] = K.round4((needMap[k] || 0) + qty);
+          }
+        });
+        for (const [k, need] of Object.entries(needMap)) {
+          const [brName, itId] = k.split('|');
+          const it = K.state.inventory.find((x) => K.sameId(x.id, itId));
+          if (it && K.getAvailableStock(it, brName) < need - 0.0001) {
+            K.ui?.toast(`${K.t('errStock')}: ${it.name}`, 'err');
+            return;
+          }
+        }
+      }
+
+      const today = K.todayEatIso();
+      const touchedChains = new Set();
+      lines.forEach((l) => {
+        const qty = K.round4(Number(l.baseQty ?? (Number(l.qty || 0) * Number(l.unitFactor || 1))));
+        const wasReceived = makeVoid ? (l.status === 'received') : (l.prevStatus === 'received');
+        if (makeVoid) {
+          l.prevStatus = l.status;
+          l.status = 'void';
+        } else {
+          l.status = l.prevStatus || 'pending';
+        }
+        if (wasReceived && qty > 0) {
+          const it = K.state.inventory.find((x) => K.sameId(x.id, l.itemId));
+          if (it) {
+            if (!it.branchStock) it.branchStock = {};
+            const prev = Number(it.branchStock[l.branch] || 0);
+            const next = K.round4(makeVoid ? Math.max(0, prev - qty) : prev + qty);
+            it.branchStock[l.branch] = next;
+            touchedChains.add(`${l.branch}|${it.id}`);
+            K.state.warehouseLedger.push({
+              id: 'wl_' + K.uuid(),
+              docNo: l.branchDoc || purNo, type: makeVoid ? 'OUT' : 'IN', status: 'valid',
+              branch: l.branch, itemId: it.id, itemName: it.name, unit: K.getUnitLabel(it),
+              loc: it.zoneCode || 'A-01', openBal: prev,
+              inQty: makeVoid ? 0 : qty, outQty: makeVoid ? qty : 0, endBal: next,
+              party: l.supplier, ref: makeVoid ? `VOID ${purNo}` : `RESTORE ${purNo}`, date: today
+            });
+          }
+        }
+      });
+
+      touchedChains.forEach((k) => {
+        const [brName, itId] = k.split('|');
+        K.mod.ops?.recalcBranchItemChain?.(itId, brName);
+      });
+
+      (K.state.creditLedger || []).forEach((c) => {
+        if (c.docNo === purNo) c.status = makeVoid ? 'void' : (c.paid >= c.total - 0.01 ? 'settled' : 'open');
+      });
+      (K.state.cashLedger || []).forEach((tx) => {
+        if (tx.docNo === purNo) tx.status = makeVoid ? 'void' : 'valid';
+      });
+
+      K.api.enqueueCloudOp('rpc_toggle_purchase_void', { p_pur_no: purNo, p_void: makeVoid }, null, `${makeVoid ? 'VOID' : 'RESTORE'} ${purNo}`);
+      K.logAudit(makeVoid ? 'VOID_PURCHASE' : 'RESTORE_PURCHASE', purNo, lines[0].supplier);
+      K.saveState(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
     });
   }
 
@@ -1969,6 +2070,9 @@
       K.logAudit('CREDIT_COLLECT', c.docNo, `${c.party} · ${K.fmtMoney(amt)}`);
     }
 
+    K.api.enqueueCloudOp('rpc_credit_action', {
+      p_doc_no: c.docNo, p_action: action, p_amount: amt, p_bank: bank, p_ft: ft, p_date: today
+    }, null, `${action.toUpperCase()}: ${c.docNo}`);
     K.saveState(); K.ui?.closeModal(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
 
@@ -2120,6 +2224,7 @@
   const KoraTrade = {
     collectNotifications, openNotificationCenter,
     renderDashboard, renderTrade,
+    loadMoreTrade(sub) { tradeListLimit[sub] = (tradeListLimit[sub] || 50) + 50; K.vib(10); K.ui?.renderView(); },
     openBankTransferModal, saveBankTransfer,
     openSaleReceiptModal, printSaleReceipt,
     openProformaCenter, openProformaModal, saveProforma, convertProformaToSale, printProforma,
@@ -2215,7 +2320,7 @@
     remSalePay(idx) { if (saleDraft && saleDraft.payments.length > 1) { saleDraft.payments.splice(idx, 1); renderSaleModal(); } },
 
     queueSaleToTally, openLoadSaleModal, confirmLoadSale, fulfillSaleLines,
-    openPurchaseModal, submitPurchase, receivePendingPurchase,
+    openPurchaseModal, submitPurchase, togglePurchaseVoid, receivePendingPurchase,
     setPurMeta(k, v) { if (purDraft) purDraft[k] = v; },
     setPurExtra(k, v) { if (purDraft) { purDraft[k] = Math.max(0, Number(v || 0)); syncFirstPurPay(); updatePurBadges(); } },
     setPurUnitMode(idx, mode) {
