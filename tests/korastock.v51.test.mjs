@@ -1417,3 +1417,98 @@ test('v51 Studio Neural Amharic Voice Pack: 44 MP3 Clips, Fetch/IDB Loader, WebA
   assert.ok(opsSrc.includes('id="tcVg"') && opsSrc.includes('testVoiceNow()') && opsSrc.includes('reloadVoicePack()'), 'Tally settings must expose Voice Gender, Test & Reload controls');
   assert.ok(swSrc.includes('VOICE_CACHE') && swSrc.includes("'/voice/'"), 'sw.js must cache /voice/*.mp3 offline');
 });
+
+test('v51 Marketplace Consumer & B2B UI/UX Architecture: 2-Row Header, Filter Sheet, Role Separation, Visual Cards & Zero Neon Glow', () => {
+  const pdpSrc = fs.readFileSync('./kora-commerce-pdp.js', 'utf8');
+  const htmlSrc = fs.readFileSync('./index.html', 'utf8');
+  const commSrc = fs.readFileSync('./kora-commerce.js', 'utf8');
+
+  // 1. 2-Row Header (Search + Inline Filter + Currency + Cart, Underline Tabs + Role Separation Toggle)
+  assert.ok(pdpSrc.includes('km-head-row1') && pdpSrc.includes('km-head-row2'), 'Market header must use strict 2-row architecture');
+  assert.ok(pdpSrc.includes('km-search-box') && pdpSrc.includes('km-cur-pill') && pdpSrc.includes('km-cart-btn'), 'Row 1 must include Search, Currency pill & Cart badge');
+  assert.ok(pdpSrc.includes('km-tab') && pdpSrc.includes('km-role-toggle'), 'Row 2 must include underline tabs & Sell/Manage role toggle');
+  assert.ok(pdpSrc.includes('openFilterSheet()') && pdpSrc.includes('koraFilterSheetOverlay'), 'Categories/Price/Sort must live inside Slide-up Filter Bottom Sheet');
+
+  // 2. Visual-First Cards: 4:3 media, category placeholder SVG, subtle status tag, 2-action footer (Buy + RFQ)
+  assert.ok(pdpSrc.includes('aspect-ratio: 4 / 3'), 'Cards must use 4:3 visual media frame');
+  assert.ok(pdpSrc.includes('function buildCategoryPlaceholderSvg('), 'Cards must generate category-aware SVG placeholder illustrations');
+  assert.ok(pdpSrc.includes('km-status-tag') && pdpSrc.includes('km-bulk-inline') && pdpSrc.includes('km-escrow-line'), 'Card hierarchy must include status tag, inline bulk tier & Escrow shield');
+  assert.ok(pdpSrc.includes('km-btn-primary') && pdpSrc.includes('km-btn-ghost'), 'Card actions must use 1 Primary CTA + 1 Ghost action');
+  assert.ok(!pdpSrc.includes('var(--card-highlight)'), 'Anti-template rule: zero legacy dashboard highlight glow on cards');
+
+  // 3. Zero duplicate #subTabsBar stacking when Commerce Pro Market is active
+  assert.ok(htmlSrc.includes("main === 'market' && K.state.cfg.modCommercePro !== false"), 'index.html must hide duplicate #subTabsBar on Commerce Pro Market');
+  assert.ok(commSrc.includes('renderRfqsTab, renderOrdersTab, renderCartPro,'), 'kora-commerce.js must export sub-view renderers for unified 2-row shell');
+
+  // 4. Runtime check of category placeholder SVG generator
+  const store = new Map();
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder, navigator: { onLine: true, vibrate: () => {} },
+    localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+    document: {
+      hidden: false, head: { appendChild: () => {} }, body: { appendChild: () => {} },
+      createElement: () => ({ id: '', textContent: '', setAttribute: () => {}, classList: { add: () => {}, remove: () => {} } }),
+      documentElement: { attrs: { 'data-theme': 'dark' }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } },
+      addEventListener: () => {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox; sandbox.globalThis = sandbox;
+  for (const fn of ['kora-core.js', 'kora-events.js', 'kora-escrow.js', 'kora-commerce.js', 'kora-commerce-pdp.js']) {
+    vm.runInNewContext(fs.readFileSync('./' + fn, 'utf8'), sandbox, { filename: fn });
+  }
+  const svgMetal = sandbox.KoraCommercePdp.buildCategoryPlaceholderSvg('Steel & Metal', 'Angle Iron 40x40');
+  assert.ok(svgMetal.includes('<svg') && svgMetal.includes('Steel &amp; Metal'), 'Category placeholder must render clean escaped SVG');
+});
+
+test('v51 Dispatch Uber Freight UI/UX Architecture: 2-Row Header, Filter Sheet, Route Rail Card, Zero Duplicate CTA & Zero Neon Glow', () => {
+  const frSrc = fs.readFileSync('./kora-freight.js', 'utf8');
+  const drvSrc = fs.readFileSync('./kora-freight-driver.js', 'utf8');
+  const htmlSrc = fs.readFileSync('./index.html', 'utf8');
+
+  // 1. 2-Row Header (Dispatch + Branch + Shipper|Driver Segmented Pill + Filter Funnel, Underline Tabs)
+  assert.ok(frSrc.includes('kf-row1') && frSrc.includes('kf-row2'), 'Dispatch must use strict 2-row header architecture');
+  assert.ok(frSrc.includes('kf-mode-seg') && frSrc.includes('kf-funnel-btn'), 'Row 1 must include Shipper|Driver segmented pill & filter funnel');
+  assert.ok(frSrc.includes('koraFreightFilterOverlay') && frSrc.includes('openFilterSheet()'), 'Status & Truck filters must live inside Slide-up Filter Sheet');
+  assert.ok(htmlSrc.includes("main === 'dispatch' && K.state.cfg.modFreightBoard !== false"), 'index.html must hide duplicate #subTabsBar on Dispatch Hub');
+
+  // 2. Zero Duplicate + Post Load CTA & Uber Freight Route Rail Card Anatomy
+  assert.ok(frSrc.includes('showEmptyEstimator') && frSrc.includes('showSingleFab'), 'Empty State & FAB must be mutually exclusive (zero duplicate Post Load CTAs)');
+  assert.ok(frSrc.includes('kf-rail') && frSrc.includes('kf-dot-pick') && frSrc.includes('kf-dashed-line') && frSrc.includes('kf-pin-drop'), 'Load cards must use vertical visual route rail');
+  assert.ok(frSrc.includes('kf-minimap') && frSrc.includes('openPostLoadFromEmpty()'), 'Actionable empty state must include interactive mini-map & route estimator');
+
+  // 3. Anti-Template Polish: Zero neon glow & high-contrast surface hierarchy
+  assert.ok(frSrc.includes('#0b0e14') && frSrc.includes('#131822') && frSrc.includes('#1b2230'), 'Dark surface hierarchy (#0b0e14 / #131822 / #1b2230) required');
+  assert.ok(!drvSrc.includes('rgba(20, 184, 166, 0.28)'), 'Neon teal box-shadow glow must be removed from Driver Cockpit');
+  assert.ok(!drvSrc.includes('var(--card-highlight)'), 'Legacy card-highlight glow must be removed from Driver Cockpit');
+
+  // 4. Runtime verification of Route Rail Card HTML & Map-First Empty State HTML
+  const store = new Map();
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder, navigator: { onLine: true, vibrate: () => {} },
+    localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+    document: {
+      hidden: false, head: { appendChild: () => {} }, body: { appendChild: () => {} },
+      createElement: () => ({ id: '', textContent: '', setAttribute: () => {}, classList: { add: () => {}, remove: () => {} } }),
+      documentElement: { attrs: { 'data-theme': 'dark' }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } },
+      addEventListener: () => {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox; sandbox.globalThis = sandbox;
+  for (const fn of ['kora-core.js', 'kora-events.js', 'kora-escrow.js', 'kora-commerce.js', 'kora-freight.js', 'kora-freight-driver.js']) {
+    vm.runInNewContext(fs.readFileSync('./' + fn, 'utf8'), sandbox, { filename: fn });
+  }
+  const F = sandbox.KoraFreight;
+  assert.equal(F.formatDuration(310), '5h 10m');
+  assert.equal(F.formatDuration(45), '45m');
+  const emptyHtml = F.buildMapFirstEmptyStateHtml();
+  assert.ok(emptyHtml.includes('kf-minimap') && emptyHtml.includes('openPostLoadFromEmpty()'), 'Empty state must render mini-map estimator');
+  const ld = F.createFreightLoad({ pickupName: 'Main WH', dropoffName: 'Adama', weightKg: 5000, vehicleReq: 'FSR', bookingMode: 'INSTANT' }).load;
+  const cardHtml = F.buildLoadCardHtml(ld, []);
+  assert.ok(cardHtml.includes('kf-rail') && cardHtml.includes('FSR · 5T') && cardHtml.includes('Main WH') && cardHtml.includes('Adama'), 'Load card must display Route Rail, FSR · 5T badge & stops');
+});
