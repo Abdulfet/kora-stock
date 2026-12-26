@@ -1,0 +1,1323 @@
+// KoraStock v51 Automated QA & Regression Test Suite
+// Run locally or in GitHub Actions: node --test tests/korastock.v51.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+function loadKoraRuntime() {
+  const store = new Map();
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder,
+    navigator: { onLine: true, vibrate: () => {} },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    document: {
+      hidden: false,
+      documentElement: {
+        attrs: { 'data-theme': 'dark' },
+        getAttribute(k) { return this.attrs[k] || null; },
+        setAttribute(k, v) { this.attrs[k] = v; }
+      },
+      addEventListener: () => {},
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+
+  const coreSrc = fs.readFileSync('./kora-core.js', 'utf8');
+  vm.runInNewContext(coreSrc, sandbox, { filename: 'kora-core.js' });
+  return sandbox.Kora;
+}
+
+test('Core v51 initializes state.hr, runtimeErrors, and VERSION=v51', () => {
+  const K = loadKoraRuntime();
+  assert.equal(K.CONFIG.VERSION, 'v51');
+  assert.ok(Array.isArray(K.state.hr.schedules));
+  assert.ok(Array.isArray(K.state.hr.leaves));
+  assert.ok(Array.isArray(K.state.hr.advances));
+  assert.ok(Array.isArray(K.state.hr.payrolls));
+  assert.ok(Array.isArray(K.state.runtimeErrors));
+});
+
+test('Cloud Bootstrap Adapter safely maps snake_case Supabase records to camelCase state', () => {
+  const K = loadKoraRuntime();
+  const ok = K.mapCloudBootstrapToState({
+    success: true,
+    branches: [{ id: 'br-uuid-1', branch_name: 'Main WH', branch_code: 'MW1', low_limit: 15, critical_limit: 4 }],
+    banks: [{ id: 'bk-uuid-1', account_name: 'CBE Main', account_no: '100011', opening_balance: 50000, is_cash: false }],
+    inventory: [{
+      id: 'it-uuid-1', item_name: '30x30x1.5', category_name: 'Steel',
+      sell_price: 950, landed_cost: 800, floor_price: 900, pack_size: 10,
+      stock_balances: [{ branch_id: 'br-uuid-1', quantity: 42 }]
+    }]
+  });
+  assert.equal(ok, true);
+  assert.equal(K.state.branches[0].name, 'Main WH');
+  assert.equal(K.state.banks[0].opening, 50000);
+  assert.equal(K.state.inventory[0].sellPrice, 950);
+  assert.equal(K.state.inventory[0].landedCost, 800);
+  assert.equal(K.state.inventory[0].branchStock['Main WH'], 42);
+});
+
+test('WAC calculation & CSV formula injection protection hold invariants', () => {
+  const K = loadKoraRuntime();
+  const it = { id: 'x', landedCost: 100, branchStock: { 'Main': 20 } };
+  assert.equal(K.computeWAC(it, 20, 120), 110);
+  assert.equal(K.csvSafeCell('=CMD|"/C calc"!A0'), '"\'=CMD|""/C calc""!A0"');
+  assert.equal(K.csvSafeCell('Normal Item'), 'Normal Item');
+});
+
+test('Bank transfer accounting preserves net cash and updates individual accounts', () => {
+  const K = loadKoraRuntime();
+  const before = K.computeFinancialSummary('all');
+  K.state.bankTransfers.push({
+    id: 'bt_1', docNo: 'BTF-101', fromBank: 'ዋና ካዝና', toBank: 'ንግድ ባንክ',
+    amount: 10000, status: 'valid', date: K.todayEatIso()
+  });
+  const after = K.computeFinancialSummary('all');
+  assert.equal(after.cashEnd, before.cashEnd);
+  const cashBefore = before.banks.find((b) => b.name === 'ዋና ካዝና').ending;
+  const cashAfter = after.banks.find((b) => b.name === 'ዋና ካዝና').ending;
+  assert.equal(cashAfter, cashBefore - 10000);
+});
+
+test('All JS modules pass Node syntax compilation check & sw.js matches v51 manifest', () => {
+  const jsFiles = ['kora-core.js', 'kora-events.js', 'kora-grid.js', 'kora-trade.js', 'kora-ops.js', 'kora-admin.js', 'kora-escrow.js', 'kora-commerce.js', 'kora-commerce-pdp.js', 'kora-freight.js', 'kora-freight-driver.js', 'kora-platform.js', 'kora-design-system.js', 'sw.js'];
+  for (const fn of jsFiles) {
+    const src = fs.readFileSync(fn, 'utf8');
+    assert.doesNotThrow(() => new vm.Script(src, { filename: fn }), `Syntax error in ${fn}`);
+  }
+  const sw = fs.readFileSync('sw.js', 'utf8');
+  assert.ok(sw.includes('korastock-shell-v51'));
+  for (const fn of jsFiles.filter((f) => f !== 'sw.js')) {
+    assert.ok(sw.includes(`./${fn}`), `sw.js SHELL_ASSETS missing ${fn}`);
+  }
+});
+
+test('v51 Navigation Contract: Market tab RBAC/kill-switch & Tally inside Warehouse', () => {
+  const K = loadKoraRuntime();
+  // Owner has Market tab enabled by default
+  assert.equal(K.state.cfg.modMarket, true);
+  assert.equal(K.canAccessMainTab('market'), true);
+  assert.equal(K.canAccessMainTab('tally'), true);
+
+  // DevOps kill-switch hides Market cleanly
+  K.state.cfg.modMarket = false;
+  assert.equal(K.canAccessMainTab('market'), false);
+  K.state.cfg.modMarket = true;
+
+  // Warehouse role (no sellPrice/banks) cannot access Market, CAN access Tally & Warehouse
+  K.state.activeUserId = 'u_wh';
+  assert.equal(K.canAccessMainTab('market'), false);
+  assert.equal(K.canAccessMainTab('warehouse'), true);
+  assert.equal(K.canAccessMainTab('tally'), true);
+
+  // Sales role CAN access Market
+  K.state.activeUserId = 'u_sales';
+  assert.equal(K.canAccessMainTab('market'), true);
+
+  // Verify index.html structure: Bottom Nav uses market (not tally), Warehouse subtabs include tally
+  const html = fs.readFileSync('./index.html', 'utf8');
+  assert.ok(html.includes("{ k: 'market', ico: 'market', lbl: K.t('tMarket')"), 'Bottom nav must include Market tab');
+  assert.ok(!html.includes("{ k: 'tally', ico: 'tally', lbl: K.t('tTally'), show: K.state.cfg.counter"), 'Bottom nav must not include Tally tab');
+  assert.ok(html.includes("{ k: 'tally', lbl: K.t('sTally')"), 'Warehouse subtabs must include Tally');
+});
+
+test('v51 Clean Single-Row Topbar, Collapsible Search & Zero-Duplicate UI Contract', () => {
+  const html = fs.readFileSync('./index.html', 'utf8');
+  const ops = fs.readFileSync('./kora-ops.js', 'utf8');
+  const admin = fs.readFileSync('./kora-admin.js', 'utf8');
+
+  // Single-row topbar with on-demand search toggle & inline branch selector
+  assert.ok(html.includes('id="btnSearchTop"'), 'Topbar must include collapsible search icon button');
+  assert.ok(html.includes('id="searchRow" class="search-row"'), 'Search bar must be collapsible');
+  assert.ok(html.includes('id="branchScope" class="scope-inline"'), 'Branch selector must be compact inline');
+  assert.ok(!html.includes('id="btnThemeTop"'), 'Redundant topbar theme button must be removed');
+  assert.ok(!html.includes('id="btnLangTop"'), 'Redundant topbar language button must be removed');
+  assert.ok(html.includes("k: 'langBtn'") && html.includes("k: 'themeBtn'"), 'Drawer must expose both Theme & Language switchers');
+
+  // No redundant Tally Resume Banner duplicating the Warehouse Tally sub-tab badge
+  assert.ok(!ops.includes('${buildWarehouseTallyBanner()}'), 'Warehouse must not stack duplicate tally banner under Tally subtab');
+  // No redundant Cart button duplicating Market Cart sub-tab
+  const marketBlock = admin.split('function renderMarketPage')[1].split('function addToMarketCart')[0];
+  assert.ok(!marketBlock.includes('KoraAdmin.openMarketCart()'), 'Market listing must not duplicate Cart sub-tab button');
+});
+
+test('v51 Modern Native UI Contract: Underline Subtabs, Hero Card, Bottom-Sheet Modals & Pill Nav', () => {
+  const html = fs.readFileSync('./index.html', 'utf8');
+  const trade = fs.readFileSync('./kora-trade.js', 'utf8');
+  assert.ok(html.includes('.subtab.active::after'), 'Subtabs must use modern borderless underline indicator');
+  assert.ok(html.includes('nav-ico-wrap'), 'Bottom nav must use modern icon pill indicator');
+  assert.ok(html.includes('@keyframes ksSheetIn'), 'Modals must animate as modern bottom sheets');
+  assert.ok(trade.includes('class="hero-card"'), 'Dashboard must render Fintech Hero card');
+  assert.ok(trade.includes('class="qa-tile"'), 'Dashboard must render tactile quick action tiles');
+});
+
+test('v51 Phase 1 Security: Salted SHA-256 PINs (zero plaintext) & XSS Image Sanitizer', () => {
+  const K = loadKoraRuntime();
+  // Default users must NEVER store plaintext PINs
+  for (const u of K.state.users) {
+    assert.equal(u.pin, '', `Plaintext PIN leaked for ${u.id}`);
+    assert.ok(u.pinHash && u.pinHash.length === 64, `Missing SHA-256 pinHash for ${u.id}`);
+    assert.ok(u.pinSalt && u.pinSalt.startsWith('s_'), `Missing per-user pinSalt for ${u.id}`);
+  }
+  const owner = K.state.users.find((u) => u.id === 'u_owner');
+  assert.equal(K.verifyUserPin(owner, '1234'), true);
+  assert.equal(K.verifyUserPin(owner, '9999'), false);
+
+  // Changing PIN updates hash cleanly and invalidates old PIN
+  K.setUserPin(owner, '7890');
+  assert.equal(owner.pin, '');
+  assert.equal(K.verifyUserPin(owner, '1234'), false);
+  assert.equal(K.verifyUserPin(owner, '7890'), true);
+
+  // Image sanitizer blocks XSS vectors and allows valid base64 images
+  assert.equal(K.getSafeImgSrc('javascript:alert(1)'), '');
+  assert.equal(K.getSafeImgSrc('data:image/svg+xml;base64,PHN2Zz4='), '');
+  assert.equal(K.getSafeImgSrc('https://evil.example/x.png'), '');
+  const validPng = 'data:image/png;base64,iVBORw0KGgo=';
+  assert.equal(K.getSafeImgSrc(validPng), validPng);
+});
+
+test('v51 Phase 1 Reliability: Persistent marketCart, Cloud Sync Queue, Purchase/Expense Void', () => {
+  const K = loadKoraRuntime();
+  assert.ok(Array.isArray(K.state.marketCart), 'marketCart must be persisted in K.state');
+  assert.equal(typeof K.api.enqueueCloudOp, 'function');
+
+  // Local mode (no session token) must NOT queue phantom cloud jobs
+  assert.equal(K.api.enqueueCloudOp('rpc_post_sale', { p_inv_no: 'INV-1' }, null, 'Sale'), null);
+  assert.equal(K.api.getQueue().length, 0);
+
+  // Cloud mode (with token) queues sanitized job cleanly
+  K.api.setSession({ token: 'tok_test_123' });
+  const job = K.api.enqueueCloudOp('rpc_post_sale', { p_inv_no: 'INV-2', p_pin: '1234' }, null, 'Sale INV-2');
+  assert.ok(job && job.id);
+  assert.equal(job.params.p_pin, undefined, 'PIN secret must be stripped from queue');
+  assert.equal(K.api.getQueue().length, 1);
+  K.api.discardJob(job.id);
+  assert.equal(K.api.getQueue().length, 0);
+
+  // Verify Phase 1 structural contracts across modules
+  const trade = fs.readFileSync('./kora-trade.js', 'utf8');
+  const admin = fs.readFileSync('./kora-admin.js', 'utf8');
+  const html = fs.readFileSync('./index.html', 'utf8');
+  assert.ok(trade.includes('function togglePurchaseVoid('), 'Purchases must support atomic Void/Restore');
+  assert.ok(admin.includes('function toggleExpenseVoid('), 'Expenses must support Void/Restore');
+  assert.ok(html.includes('function openSyncQueueModal('), 'UI must include Sync Queue Inspector modal');
+});
+
+test('v51 Phase 2 Performance Benchmark: 1,000 SKUs + 5,000 Ledger Rows O(N+M) < 150ms', () => {
+  const K = loadKoraRuntime();
+  const today = K.todayEatIso();
+  const br = 'ዋና መጋዘን';
+  K.state.inventory = Array.from({ length: 1000 }, (_, i) => ({
+    id: `it_bench_${i}`, sku: `SKU-${i}`, name: `Item ${i}`, category: `Cat ${i % 10}`,
+    unitIdx: 0, subUnitIdx: 0, packSize: 1, styleIdx: 0, zoneCode: 'A-01',
+    landedCost: 100 + (i % 50), floorPrice: 120, sellPrice: 150, expiry: '',
+    branchStock: { [br]: 100 }
+  }));
+  K.state.warehouseLedger = Array.from({ length: 5000 }, (_, i) => ({
+    id: `wl_b_${i}`, docNo: `WH1-${i}`, type: i % 2 === 0 ? 'IN' : 'OUT', status: 'valid',
+    branch: br, itemId: `it_bench_${i % 1000}`, itemName: `Item ${i % 1000}`,
+    inQty: i % 2 === 0 ? 5 : 0, outQty: i % 2 === 1 ? 2 : 0, endBal: 100, date: today
+  }));
+  K.state.salesLedger = Array.from({ length: 1000 }, (_, i) => ({
+    id: `sl_b_${i}`, invNo: `INV-${i}`, branch: br, itemId: `it_bench_${i}`,
+    orderedQty: 10, dispatchedQty: 6, status: 'valid', fulfillmentStatus: 'PARTIAL',
+    total: 1500, profit: 300, payments: [{ method: 'ንግድ ባንክ', amount: 1500 }], date: today
+  }));
+  K.invalidateCaches();
+
+  const t0 = Date.now();
+  const rows = K.computePeriodStockRows('DAILY', br);
+  const banks = K.computeBankMetrics();
+  const fin = K.computeFinancialSummary(br);
+  const elapsed = Date.now() - t0;
+
+  assert.equal(rows.length, 1000);
+  assert.equal(rows[0].inQ, 25);
+  assert.equal(rows[0].outQ, 0);
+  assert.equal(rows[0].resQty, 4);
+  assert.equal(rows[1].outQ, 10);
+  assert.equal(rows[1].resQty, 4);
+  assert.equal(banks.find((b) => b.name === 'ንግድ ባንክ').inflow, 1500000);
+  assert.equal(fin.stockUnits, 96000);
+  assert.ok(elapsed < 150, `O(N+M) benchmark took ${elapsed}ms (expected < 150ms)`);
+});
+
+test('v51 Phase 2 Architecture: Targeted Tally DOM Patcher, Search Debounce, Zero Fetch Monkey-Patch', () => {
+  const ops = fs.readFileSync('./kora-ops.js', 'utf8');
+  const ds = fs.readFileSync('./kora-design-system.js', 'utf8');
+  const html = fs.readFileSync('./index.html', 'utf8');
+  const grid = fs.readFileSync('./kora-grid.js', 'utf8');
+
+  assert.ok(ops.includes('function patchTallyLiveDOM()'), 'Tally must use targeted 60fps DOM patching');
+  assert.ok(ops.includes('K.ops = {'), 'kora-ops.js must expose bounded-context K.ops sub-namespaces');
+  assert.ok(!ds.includes('global.fetch = function'), 'Design system must NOT monkey-patch global window.fetch');
+  assert.ok(ds.includes('K.api.on((ev, detail)'), 'Design system must subscribe to K.api network telemetry');
+  assert.ok(html.includes('searchDebounceTimer'), 'Global search must be debounced');
+  assert.ok(grid.includes('loadMoreRows()'), 'KoraGrid must support windowed row rendering');
+  assert.ok(!grid.includes('selectedRows = {}; selectedRows = {};'), 'Duplicate statement in kora-grid.js must be removed');
+});
+
+test('v51 Phase 3 Polish & WCAG 2.2 AA Contract: Print Iframe, Swipe-Down, Category Chips & ARIA', () => {
+  const html = fs.readFileSync('./index.html', 'utf8');
+  const ds = fs.readFileSync('./kora-design-system.js', 'utf8');
+  const ops = fs.readFileSync('./kora-ops.js', 'utf8');
+  const trade = fs.readFileSync('./kora-trade.js', 'utf8');
+  const admin = fs.readFileSync('./kora-admin.js', 'utf8');
+  const grid = fs.readFileSync('./kora-grid.js', 'utf8');
+
+  // Zero document.write across entire application
+  for (const [name, src] of [['index.html', html], ['kora-trade.js', trade], ['kora-grid.js', grid], ['kora-ops.js', ops], ['kora-admin.js', admin]]) {
+    assert.ok(!src.includes('document.write('), `Legacy document.write() must not exist in ${name}`);
+  }
+  assert.ok(html.includes('function printHtml('), 'Hidden print iframe engine must exist');
+  assert.ok(html.includes('role="dialog" aria-modal="true"'), 'Modals must declare WCAG dialog & aria-modal');
+  assert.ok(html.includes("el.setAttribute('aria-live'"), 'Toasts must declare aria-live');
+  assert.ok(html.includes('setCategoryFilter(cat)'), 'Shared category filter controller must exist');
+  assert.ok(ds.includes('function installModalSwipeDown()'), 'Bottom sheets must support swipe-down-to-dismiss');
+  assert.ok(ds.includes("actionHtml = ''"), 'Empty states must support actionable CTA buttons');
+  assert.ok(ops.includes("Kora.ui.setCategoryFilter("), 'Warehouse Fast Entry must expose Category Filter Chips');
+  assert.ok(admin.includes("Kora.ui.setCategoryFilter("), 'Market must expose Category Filter Chips');
+  assert.ok(trade.includes('global.KoraUX.skeletonHtml(4)'), 'Smart Analytics must render skeleton loader during cloud fetch');
+});
+
+test('v51 End-to-End Business Workflow: Sale -> Partial Load -> Gate Pass -> Stock & Bank Accounting', () => {
+  const store = new Map();
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder,
+    navigator: { onLine: true, vibrate: () => {} },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    document: {
+      hidden: false,
+      documentElement: { attrs: { 'data-theme': 'dark' }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } },
+      addEventListener: () => {},
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(fs.readFileSync('./kora-core.js', 'utf8'), sandbox, { filename: 'kora-core.js' });
+  vm.runInNewContext(fs.readFileSync('./kora-trade.js', 'utf8'), sandbox, { filename: 'kora-trade.js' });
+  const K = sandbox.Kora;
+  K.ui = { toast: () => {}, closeModal: () => {}, renderAll: () => {}, renderView: () => {}, verifyPin: (_o, cb) => cb() };
+
+  const br = 'ዋና መጋዘን';
+  const it = K.state.inventory.find((x) => x.id === 'it_1');
+  const startStock = K.getItemStock(it, br); // 80
+
+  // 1. Insert PENDING_LOAD sale of 20 units -> reserved=20, available=60
+  const saleId = 'sl_e2e_1';
+  K.state.salesLedger.push({
+    id: saleId, invNo: 'INV-E2E-1', branchDoc: 'WH1-9901', customer: 'አቶ ዳዊት', branch: br,
+    itemId: it.id, itemName: it.name, qty: 20, orderedQty: 20, dispatchedQty: 0,
+    unit: 'ካርቶን', unitFactor: 1, unitPrice: 1350, vatAmt: 0, total: 27000, cost: 1150, profit: 4000,
+    payments: [{ method: 'ንግድ ባንክ', amount: 27000 }], status: 'valid', fulfillmentStatus: 'PENDING_LOAD',
+    date: K.todayEatIso(), recordedBy: 'ዋና ባለቤት'
+  });
+  K.invalidateCaches();
+  assert.equal(K.getReservedQty(it.id, br), 20);
+  assert.equal(K.getAvailableStock(it, br), startStock - 20);
+
+  // 2. Partial load of 8 units -> stock=72, reserved=12, available=60, Gate Pass issued!
+  const ok = sandbox.KoraTrade.fulfillSaleLines('INV-E2E-1', { [saleId]: 8 }, 'Driver A', 'AA-123', '');
+  assert.equal(ok, true);
+  assert.equal(K.getItemStock(it, br), startStock - 8);
+  assert.equal(K.getReservedQty(it.id, br), 12);
+  assert.equal(K.getAvailableStock(it, br), startStock - 20);
+  const gp = K.state.gatePasses.find((g) => g.docNo === 'INV-E2E-1');
+  assert.ok(gp && gp.status === 'ISSUED', 'Gate Pass must be issued upon dispatch');
+
+  // 3. Void the sale -> dispatched 8 units return to stock (=80), reserved=0, Gate Pass voided!
+  sandbox.KoraTrade.toggleSaleVoid('INV-E2E-1');
+  assert.equal(K.getItemStock(it, br), startStock);
+  assert.equal(K.getReservedQty(it.id, br), 0);
+  assert.equal(gp.status, 'VOIDED');
+});
+
+test('v51 Phase 1 Commerce Pro: Multi-Currency FX, Multi-UoM, Tiered Pricing & Zero Margin Leak', () => {
+  const store = new Map();
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder,
+    navigator: { onLine: true, vibrate: () => {} },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    document: {
+      hidden: false,
+      documentElement: { attrs: { 'data-theme': 'dark' }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } },
+      addEventListener: () => {},
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(fs.readFileSync('./kora-core.js', 'utf8'), sandbox, { filename: 'kora-core.js' });
+  vm.runInNewContext(fs.readFileSync('./kora-events.js', 'utf8'), sandbox, { filename: 'kora-events.js' });
+  vm.runInNewContext(fs.readFileSync('./kora-commerce.js', 'utf8'), sandbox, { filename: 'kora-commerce.js' });
+
+  const K = sandbox.Kora;
+  const C = sandbox.KoraCommerce;
+  const E = sandbox.KoraEvents;
+
+  // 1. Multi-Currency FX math
+  K.state.fxRates.USD = 128;
+  assert.equal(C.convertFromEtb(1280, 'USD'), 10);
+  assert.equal(C.fmtCurrency(1280, 'USD'), '$10.00');
+
+  // 2. Multi-UoM conversion (Piece, Dozen, Metric Ton, 20ft Container)
+  const metalItem = { id: 'it_m', name: 'Angle 40x40', packSize: 10, unitIdx: 1, unitWeightKg: 25 };
+  assert.equal(C.convertToBaseQty(10, 'PCS', metalItem), 1);   // 10 pcs / 10 packSize = 1 pack
+  assert.equal(C.convertToBaseQty(2, 'DOZEN', metalItem), 24);
+  assert.equal(C.convertToBaseQty(1, 'TON', metalItem), 40);   // 1000 kg / 25 kg = 40 base units
+  assert.equal(C.convertToBaseQty(1, 'TEU_20FT', metalItem), 200);
+  assert.equal(C.estimateWeightKg(40, metalItem), 1000);
+
+  // 3. Publish Listing + Tiered Bulk Pricing + STRICT Zero Margin Leak
+  let publishedEvent = null;
+  E.on('LISTING_PUBLISHED', (ev) => { publishedEvent = ev; });
+
+  const pub = C.publishItemListing({
+    itemId: 'it_1', titleAm: 'የታሸገ ምርት ሀ', titleEn: 'Packaged Product A',
+    basePrice: 1350, moq: 5, baseUom: 'CARTON', incoterm: 'FOB',
+    tiers: [{ minQty: 10, unitPrice: 1290 }, { minQty: 50, unitPrice: 1200 }]
+  });
+  assert.equal(pub.ok, true);
+  assert.equal(pub.listing.landedCost, undefined, 'landedCost must NEVER leak into marketplace listing');
+  assert.equal(pub.listing.floorPrice, undefined, 'floorPrice must NEVER leak into marketplace listing');
+  assert.equal(C.resolveTierPriceEtb(1350, pub.listing.tiers, 5), 1350);
+  assert.equal(C.resolveTierPriceEtb(1350, pub.listing.tiers, 15), 1290);
+  assert.equal(C.resolveTierPriceEtb(1350, pub.listing.tiers, 60), 1200);
+  assert.ok(publishedEvent && publishedEvent.eventName === 'LISTING_PUBLISHED');
+  assert.ok(E.getOutbox().some((x) => x.eventName === 'LISTING_PUBLISHED'));
+});
+
+test('v51 Phase 1 Zero-Oversell Stress Test: 20 Concurrent Checkouts on 10 Units + Auto-Expiry & SQL RLS', () => {
+  const store = new Map();
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder,
+    navigator: { onLine: true, vibrate: () => {} },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    document: {
+      hidden: false,
+      documentElement: { attrs: { 'data-theme': 'dark' }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } },
+      addEventListener: () => {},
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(fs.readFileSync('./kora-core.js', 'utf8'), sandbox, { filename: 'kora-core.js' });
+  vm.runInNewContext(fs.readFileSync('./kora-events.js', 'utf8'), sandbox, { filename: 'kora-events.js' });
+  vm.runInNewContext(fs.readFileSync('./kora-commerce.js', 'utf8'), sandbox, { filename: 'kora-commerce.js' });
+
+  const K = sandbox.Kora;
+  const C = sandbox.KoraCommerce;
+  const br = 'ዋና መጋዘን';
+  const it = K.state.inventory.find((x) => x.id === 'it_1');
+  it.branchStock[br] = 10;
+  K.invalidateCaches();
+
+  // 20 rapid reservations of 1 unit each on 10 available -> exactly 10 succeed, 10 rejected!
+  let okCnt = 0, failCnt = 0;
+  const ids = [];
+  for (let i = 0; i < 20; i++) {
+    const r = C.reserveStockAtomic({ idempotencyKey: `stress_${i}`, itemId: it.id, branch: br, baseQty: 1, ttlMinutes: 15 });
+    if (r.ok) { okCnt++; ids.push(r.reservation.id); }
+    else { failCnt++; assert.equal(r.error, 'INSUFFICIENT_STOCK'); }
+  }
+  assert.equal(okCnt, 10, 'Exactly 10 reservations must succeed');
+  assert.equal(failCnt, 10, 'Excess 10 reservations must be rejected (Zero Oversell)');
+  assert.equal(K.getAvailableStock(it, br), 0);
+
+  // Idempotency replay returns already_reserved without double-counting
+  const dup = C.reserveStockAtomic({ idempotencyKey: 'stress_0', itemId: it.id, branch: br, baseQty: 1 });
+  assert.equal(dup.ok, true);
+  assert.equal(dup.status, 'already_reserved');
+  assert.equal(K.getAvailableStock(it, br), 0);
+
+  // Releasing 3 reservations restores available stock to 3
+  assert.equal(C.releaseReservation(ids[0]), true);
+  assert.equal(C.releaseReservation(ids[1]), true);
+  assert.equal(C.releaseReservation(ids[2]), true);
+  assert.equal(K.getAvailableStock(it, br), 3);
+
+  // Expiring remaining reservations restores full 10
+  K.state.stockReservations.forEach((r) => { if (r.status === 'ACTIVE') r.expiresAt = Date.now() - 1000; });
+  C.sweepExpiredReservations();
+  assert.equal(K.getAvailableStock(it, br), 10);
+
+  // Verify SQL Migration Schema & Strict 4-Role RLS Contract
+  const sql = fs.readFileSync('./supabase/migrations/20261226_v44_commerce_foundation.sql', 'utf8');
+  for (const tbl of ['user_role_memberships', 'currencies_fx_rates', 'uom_definitions', 'mkt_listings', 'mkt_price_tiers', 'inv_stock_reservations', 'sys_outbox_events']) {
+    assert.ok(sql.includes(`CREATE TABLE IF NOT EXISTS public.${tbl}`), `Missing SQL table ${tbl}`);
+    assert.ok(sql.includes(`ALTER TABLE public.${tbl} ENABLE ROW LEVEL SECURITY`), `Missing RLS on ${tbl}`);
+  }
+  assert.ok(sql.includes('FOR UPDATE'), 'SQL reservation RPC must lock stock row with FOR UPDATE');
+  assert.ok(sql.includes('CREATE OR REPLACE FUNCTION public.rpc_publish_listing('));
+  assert.ok(sql.includes('CREATE OR REPLACE FUNCTION public.rpc_reserve_stock_atomic('));
+  const mktTblBlock = sql.split('CREATE TABLE IF NOT EXISTS public.mkt_listings')[1].split(');')[0];
+  assert.ok(!mktTblBlock.includes('landed_cost') && !mktTblBlock.includes('floor_price'), 'mkt_listings table must never store cost/floor margin columns');
+});
+
+test('v51 Phase 2 Double-Entry Escrow Invariants, Multi-Seller Split, Partial Refund & Idempotency', () => {
+  const store = new Map();
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder,
+    navigator: { onLine: true, vibrate: () => {} },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    document: {
+      hidden: false,
+      documentElement: { attrs: { 'data-theme': 'dark' }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } },
+      addEventListener: () => {},
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(fs.readFileSync('./kora-core.js', 'utf8'), sandbox, { filename: 'kora-core.js' });
+  vm.runInNewContext(fs.readFileSync('./kora-events.js', 'utf8'), sandbox, { filename: 'kora-events.js' });
+  vm.runInNewContext(fs.readFileSync('./kora-escrow.js', 'utf8'), sandbox, { filename: 'kora-escrow.js' });
+  vm.runInNewContext(fs.readFileSync('./kora-commerce.js', 'utf8'), sandbox, { filename: 'kora-commerce.js' });
+
+  const K = sandbox.Kora;
+  const E = sandbox.KoraEscrow;
+  const C = sandbox.KoraCommerce;
+
+  // 1. Multi-Seller Cart Split Checkout (2 distinct sellers in 1 checkout)
+  const ck = C.checkoutItems([
+    { id: 'inv_it_1', itemId: 'it_1', title: 'Product A', seller: 'Seller Alpha', qty: 5, unit: 'Carton', basePrice: 1000 },
+    { id: 'ad_ext_1', itemId: '', title: 'Product B', seller: 'Seller Beta', qty: 2, unit: 'Pcs', basePrice: 1500 }
+  ], { paymentMode: 'ESCROW', gateway: 'TELEBIRR', buyerName: 'Buyer One', freightEtb: 400, idempotencyKey: 'ck_split_1' });
+
+  assert.equal(ck.ok, true);
+  assert.equal(ck.subOrders.length, 2, 'Cart must split into 2 Seller Sub-Orders');
+  const [subA, subB] = ck.subOrders;
+  assert.equal(subA.state, 'CONFIRMED_ESCROW');
+  assert.equal(subB.state, 'CONFIRMED_ESCROW');
+  assert.equal(K.getReservedQty('it_1', 'ዋና መጋዘን'), 5);
+
+  // Duplicate Checkout Idempotency Replay -> zero duplicate orders or escrow double-hold
+  const dupCk = C.checkoutItems([
+    { id: 'inv_it_1', itemId: 'it_1', title: 'Product A', seller: 'Seller Alpha', qty: 5, unit: 'Carton', basePrice: 1000 }
+  ], { paymentMode: 'ESCROW', idempotencyKey: 'ck_split_1' });
+  assert.equal(dupCk.status, 'already_checked_out');
+  assert.equal(E.verifyLedgerInvariant('ETB').balanced, true);
+
+  // Duplicate Webhook Replay on Escrow Hold -> idempotent!
+  const dupHold = E.holdEscrow({ subOrderId: subA.id, buyerId: subA.buyerUserId, amountEtb: subA.grandTotalEtb, idempotencyKey: `ck_split_1:escrow:${subA.id}` });
+  assert.equal(dupHold.status, 'already_posted');
+
+  // 2. Illegal State Transition Guard & Optimistic Lock Check
+  const badJump = C.transitionSubOrder(subA.id, 'SETTLED', { expectedVersion: subA.stateVersion });
+  assert.equal(badJump.ok, false);
+  assert.equal(badJump.error, 'ILLEGAL_STATE_TRANSITION');
+  const staleVer = C.transitionSubOrder(subA.id, 'ASSIGNED', { expectedVersion: 999 });
+  assert.equal(staleVer.ok, false);
+  assert.equal(staleVer.error, 'CONCURRENT_MODIFICATION');
+
+  // 3. Seller Beta cancels independently (Multi-Seller Mixed Refund) -> Seller Alpha unaffected!
+  const cancelB = C.transitionSubOrder(subB.id, 'CANCELLED', { expectedVersion: subB.stateVersion, note: 'Out of stock' });
+  assert.equal(cancelB.ok, true);
+  assert.equal(subB.escrowHeldEtb, 0);
+  assert.equal(subA.state, 'CONFIRMED_ESCROW');
+
+  // 4. Seller Alpha completes full happy path: CONFIRMED_ESCROW -> ASSIGNED -> IN_TRANSIT -> EPOD_VERIFIED -> SETTLED
+  assert.equal(C.transitionSubOrder(subA.id, 'ASSIGNED', { expectedVersion: subA.stateVersion }).ok, true);
+  const stockBefore = K.getItemStock(K.state.inventory.find((x) => x.id === 'it_1'), 'ዋና መጋዘን');
+  assert.equal(C.transitionSubOrder(subA.id, 'IN_TRANSIT', { expectedVersion: subA.stateVersion }).ok, true);
+  assert.equal(K.getItemStock(K.state.inventory.find((x) => x.id === 'it_1'), 'ዋና መጋዘን'), stockBefore - 5);
+  assert.equal(K.getReservedQty('it_1', 'ዋና መጋዘን'), 0);
+  assert.equal(C.transitionSubOrder(subA.id, 'EPOD_VERIFIED', { expectedVersion: subA.stateVersion }).ok, true);
+  assert.equal(C.transitionSubOrder(subA.id, 'SETTLED', { expectedVersion: subA.stateVersion, carrierId: 'CARRIER_1' }).ok, true);
+
+  // Verify Double-Entry Ledger Invariant holds strictly after Hold + Cancel Refund + Multi-Split Settlement!
+  const inv = E.verifyLedgerInvariant('ETB');
+  assert.equal(inv.balanced, true, 'Double-Entry Ledger must balance strictly');
+  assert.equal(inv.escrowBalanceMinor, 0, 'Escrow balance must return to 0 after all orders cancel/settle');
+  const sum = E.getEscrowSummary('ETB');
+  assert.ok(sum.sellerPayableEtb > 0 && sum.carrierPayableEtb === 200 && sum.platformFeeEtb > 0);
+});
+
+test('v51 Phase 2 Alibaba RFQ Negotiation, Expiry Guard, Hybrid B2B Credit & SQL Contracts', () => {
+  const store = new Map();
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder,
+    navigator: { onLine: true, vibrate: () => {} },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    document: {
+      hidden: false,
+      documentElement: { attrs: { 'data-theme': 'dark' }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } },
+      addEventListener: () => {},
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(fs.readFileSync('./kora-core.js', 'utf8'), sandbox, { filename: 'kora-core.js' });
+  vm.runInNewContext(fs.readFileSync('./kora-events.js', 'utf8'), sandbox, { filename: 'kora-events.js' });
+  vm.runInNewContext(fs.readFileSync('./kora-escrow.js', 'utf8'), sandbox, { filename: 'kora-escrow.js' });
+  vm.runInNewContext(fs.readFileSync('./kora-commerce.js', 'utf8'), sandbox, { filename: 'kora-commerce.js' });
+
+  const K = sandbox.Kora;
+  const C = sandbox.KoraCommerce;
+
+  // 1. RFQ Create -> Seller Counter -> Accept via B2B_CREDIT (bridges to K.state.creditLedger!)
+  const r1 = C.createRfq({ listingId: 'inv_it_1', qty: 10, uom: 'CARTON', targetPriceEtb: 1200, validHours: 24 });
+  assert.equal(r1.ok, true);
+  assert.equal(C.counterRfq(r1.rfq.id, 1250, 24, 'Best wholesale rate').ok, true);
+  const creditsBefore = K.state.creditLedger.length;
+  const acc = C.acceptRfq(r1.rfq.id, { paymentMode: 'B2B_CREDIT', buyerName: 'አቶ ዳዊት' });
+  assert.equal(acc.ok, true);
+  assert.equal(r1.rfq.status, 'ACCEPTED');
+  assert.equal(K.state.creditLedger.length, creditsBefore + 1, 'B2B Credit checkout must write to creditLedger');
+  assert.equal(K.state.creditLedger[0].total, 12500);
+
+  // 2. Expired RFQ cannot be accepted
+  const r2 = C.createRfq({ listingId: 'inv_it_1', qty: 5, uom: 'CARTON', targetPriceEtb: 1200, validHours: 1 });
+  r2.rfq.expiresAt = Date.now() - 5000;
+  const expAcc = C.acceptRfq(r2.rfq.id, { paymentMode: 'ESCROW' });
+  assert.equal(expAcc.ok, false);
+  assert.equal(expAcc.error, 'RFQ_EXPIRED');
+  assert.equal(r2.rfq.status, 'EXPIRED');
+
+  // 3. Verify Phase 2 SQL Migration Schema, Append-Only Trigger & RLS
+  const sql = fs.readFileSync('./supabase/migrations/20261226_v45_orders_rfq_escrow.sql', 'utf8');
+  for (const tbl of ['mkt_rfqs', 'mkt_rfq_offers', 'mkt_parent_orders', 'mkt_sub_orders', 'mkt_sub_order_lines', 'fin_ledger_accounts', 'fin_ledger_entries']) {
+    assert.ok(sql.includes(`CREATE TABLE IF NOT EXISTS public.${tbl}`), `Missing SQL table ${tbl}`);
+    assert.ok(sql.includes(`ALTER TABLE public.${tbl} ENABLE ROW LEVEL SECURITY`), `Missing RLS on ${tbl}`);
+  }
+  assert.ok(sql.includes('trg_fin_ledger_immutable'), 'fin_ledger_entries must have append-only immutability trigger');
+  assert.ok(sql.includes('CREATE OR REPLACE FUNCTION public.rpc_payment_webhook_confirm('));
+  assert.ok(sql.includes('CREATE OR REPLACE FUNCTION public.rpc_transition_sub_order('));
+});
+
+test('v51 Phase 3 End-to-End Uber Freight Chain: Checkout -> Auto-Load -> Blind Bid -> Tally/GatePass -> Offline e-POD -> Escrow Settlement', () => {
+  const store = new Map();
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder,
+    navigator: { onLine: true, vibrate: () => {} },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    document: {
+      hidden: false,
+      documentElement: { attrs: { 'data-theme': 'dark' }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } },
+      addEventListener: () => {},
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(fs.readFileSync('./kora-core.js', 'utf8'), sandbox, { filename: 'kora-core.js' });
+  vm.runInNewContext(fs.readFileSync('./kora-events.js', 'utf8'), sandbox, { filename: 'kora-events.js' });
+  vm.runInNewContext(fs.readFileSync('./kora-escrow.js', 'utf8'), sandbox, { filename: 'kora-escrow.js' });
+  vm.runInNewContext(fs.readFileSync('./kora-commerce.js', 'utf8'), sandbox, { filename: 'kora-commerce.js' });
+  vm.runInNewContext(fs.readFileSync('./kora-freight.js', 'utf8'), sandbox, { filename: 'kora-freight.js' });
+
+  const K = sandbox.Kora;
+  const E = sandbox.KoraEscrow;
+  const C = sandbox.KoraCommerce;
+  const F = sandbox.KoraFreight;
+
+  const br = 'ዋና መጋዘን';
+  const it = K.state.inventory.find((x) => x.id === 'it_1');
+  const startStock = K.getItemStock(it, br);
+
+  // 1. Checkout via Escrow -> ORDER_CONFIRMED auto-triggers Freight Load creation (Waterfall starts OWN)
+  const ck = C.checkoutItems([
+    { id: 'inv_it_1', itemId: 'it_1', title: it.name, seller: K.getOrgName(), qty: 10, unit: 'Carton', basePrice: 1350 }
+  ], { paymentMode: 'ESCROW', gateway: 'TELEBIRR', buyerName: 'Buyer Freight', deliveryAddress: 'Bole', freightEtb: 3000, idempotencyKey: 'e2e_frt_1' });
+  assert.equal(ck.ok, true);
+  const sub = ck.subOrders[0];
+  assert.equal(K.state.frtLoads.length, 1, 'ORDER_CONFIRMED must automatically create Freight Load');
+  const load = K.state.frtLoads[0];
+  assert.equal(load.subOrderId, sub.id);
+  assert.equal(load.dispatchTier, 'OWN');
+
+  // 2. Escalate Waterfall OWN -> 3PL -> OPEN_BOARD & place 2 competing blind bids
+  assert.equal(F.escalateWaterfall(load.id).load.dispatchTier, '3PL');
+  assert.equal(F.escalateWaterfall(load.id).load.dispatchTier, 'OPEN_BOARD');
+  const b1 = F.placeBid({ loadId: load.id, carrierId: 'car_3pl_1', bidAmountEtb: 2800, etaMinutes: 30 });
+  const b2 = F.placeBid({ loadId: load.id, carrierId: 'car_mkt_1', bidAmountEtb: 2500, etaMinutes: 45 });
+  assert.equal(b1.ok && b2.ok, true);
+
+  // 3. Accept lower bid (b2) -> b1 auto-rejected, Load & Sub-Order advance to ASSIGNED
+  const acc = F.acceptBid(b2.bid.id);
+  assert.equal(acc.ok, true);
+  assert.equal(b2.bid.status, 'ACCEPTED');
+  assert.equal(b1.bid.status, 'REJECTED');
+  assert.equal(load.status, 'ASSIGNED');
+  assert.equal(sub.state, 'ASSIGNED');
+
+  // 4. Warehouse Tally Handoff -> Gate Pass issued, Load & Sub-Order move to IN_TRANSIT, Stock deducted
+  const disp = F.dispatchLoadInTransit(load.id);
+  assert.equal(disp.ok, true);
+  assert.equal(load.status, 'IN_TRANSIT');
+  assert.equal(sub.state, 'IN_TRANSIT');
+  assert.equal(K.getItemStock(it, br), startStock - 10);
+  assert.equal(K.getReservedQty(it.id, br), 0);
+  assert.ok(disp.gatePass && disp.gatePass.status === 'ISSUED');
+
+  // 5. GPS Telemetry Ping updates remaining distance & ETA
+  const ping = F.recordTelemetryPing({ loadId: load.id, lat: load.dropLat - 0.005, lng: load.dropLng, speedKmh: 30 });
+  assert.equal(ping.ok, true);
+  assert.ok(ping.remainingKm > 0 && ping.etaMinutes >= 3);
+
+  // 6. Offline Triple-Factor e-POD: wrong OTP rejected, valid OTP + Geofence accepted
+  const badOtp = F.submitEpod({ loadId: load.id, otpCode: '0000', receiverName: 'Wrong' });
+  assert.equal(badOtp.ok, false);
+  assert.equal(badOtp.error, 'INVALID_OTP');
+
+  const epod = F.submitEpod({
+    loadId: load.id, otpCode: load.otpCode, receiverName: 'Ato Dawit',
+    geoLat: load.dropLat, geoLng: load.dropLng, idempotencyKey: 'epod_e2e_1'
+  });
+  assert.equal(epod.ok, true);
+  assert.equal(epod.epod.geofenceFlagged, false);
+  assert.equal(epod.epod.hasShortage, false);
+  assert.equal(load.status, 'DELIVERED');
+  assert.equal(sub.state, 'EPOD_VERIFIED');
+
+  // Duplicate offline e-POD sync replay -> strictly idempotent
+  const dupEpod = F.submitEpod({ loadId: load.id, otpCode: load.otpCode, receiverName: 'Ato Dawit', idempotencyKey: 'epod_e2e_1' });
+  assert.equal(dupEpod.status, 'already_verified');
+
+  // 7. Final Escrow Settlement -> Double-Entry Ledger strictly balanced & Escrow == 0!
+  const setRes = C.transitionSubOrder(sub.id, 'SETTLED', { expectedVersion: sub.stateVersion, carrierId: load.assignedCarrierId });
+  assert.equal(setRes.ok, true);
+  const inv = E.verifyLedgerInvariant('ETB');
+  assert.equal(inv.balanced, true);
+  assert.equal(inv.escrowBalanceMinor, 0);
+});
+
+test('v51 Phase 3 Breakdown Relay Leg, Shortage Dispute, Rate Engine & SQL RLS', () => {
+  const store = new Map();
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder,
+    navigator: { onLine: true, vibrate: () => {} },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    document: {
+      hidden: false,
+      documentElement: { attrs: { 'data-theme': 'dark' }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } },
+      addEventListener: () => {},
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(fs.readFileSync('./kora-core.js', 'utf8'), sandbox, { filename: 'kora-core.js' });
+  vm.runInNewContext(fs.readFileSync('./kora-events.js', 'utf8'), sandbox, { filename: 'kora-events.js' });
+  vm.runInNewContext(fs.readFileSync('./kora-escrow.js', 'utf8'), sandbox, { filename: 'kora-escrow.js' });
+  vm.runInNewContext(fs.readFileSync('./kora-commerce.js', 'utf8'), sandbox, { filename: 'kora-commerce.js' });
+  vm.runInNewContext(fs.readFileSync('./kora-freight.js', 'utf8'), sandbox, { filename: 'kora-freight.js' });
+
+  const F = sandbox.KoraFreight;
+  const C = sandbox.KoraCommerce;
+
+  // Rate Engine checks
+  assert.equal(F.recommendVehicleClass(1000), 'PICKUP');
+  assert.equal(F.recommendVehicleClass(5000), 'ISUZU_FSR');
+  assert.equal(F.recommendVehicleClass(18000), 'SINO_20T');
+  assert.equal(F.recommendVehicleClass(28000), 'FLATBED_40FT');
+  const rate = F.calculateFreightRate({ distanceKm: 50, weightKg: 12000 });
+  assert.equal(rate.vehicleClass, 'SINO_20T');
+  assert.ok(rate.estimatedRateEtb > 10000);
+
+  // Breakdown Relay Leg 2 + Shortage e-POD -> Auto-Dispute!
+  const ck = C.checkoutItems([
+    { id: 'inv_it_1', itemId: 'it_1', title: 'Steel Pack', seller: 'Kora', qty: 10, unit: 'Carton', basePrice: 1000 }
+  ], { paymentMode: 'ESCROW', idempotencyKey: 'e2e_relay_1' });
+  const sub = ck.subOrders[0];
+  const leg1 = sandbox.Kora.state.frtLoads[0];
+  F.instantBookLoad(leg1.id, 'car_3pl_1');
+  F.dispatchLoadInTransit(leg1.id);
+
+  // Truck breaks down mid-route -> Relay Leg 2 created on OPEN_BOARD inheriting OTP!
+  const rel = F.triggerRelayBreakdown(leg1.id, { currentLat: 8.95, currentLng: 38.77, reason: 'Engine fault' });
+  assert.equal(rel.ok, true);
+  assert.equal(leg1.status, 'RELAY_NEEDED');
+  assert.equal(rel.relayLoad.legSeq, 2);
+  assert.equal(rel.relayLoad.dispatchTier, 'OPEN_BOARD');
+  assert.equal(rel.relayLoad.otpHash, leg1.otpHash);
+
+  // Complete Leg 2 with a 2-unit shortage & far GPS (geofence flag) -> Sub-Order auto-opens DISPUTED!
+  F.instantBookLoad(rel.relayLoad.id, 'car_mkt_1');
+  rel.relayLoad.status = 'IN_TRANSIT';
+  const ep = F.submitEpod({
+    loadId: rel.relayLoad.id, otpCode: rel.relayLoad.otpCode, receiverName: 'Receiver B',
+    deliveredQtyMap: { it_1: 8 }, geoLat: rel.relayLoad.dropLat + 0.05, geoLng: rel.relayLoad.dropLng
+  });
+  assert.equal(ep.ok, true);
+  assert.equal(ep.epod.hasShortage, true);
+  assert.equal(ep.epod.geofenceFlagged, true);
+  assert.equal(sub.state, 'DISPUTED', 'Shortage on e-POD must freeze settlement in DISPUTED state');
+
+  // Verify Phase 3 SQL Migration & Blind Auction RLS
+  const sql = fs.readFileSync('./supabase/migrations/20261226_v46_freight_loadboard.sql', 'utf8');
+  for (const tbl of ['frt_carriers', 'frt_loads', 'frt_load_bids', 'frt_telemetry_pings', 'frt_epod_records']) {
+    assert.ok(sql.includes(`CREATE TABLE IF NOT EXISTS public.${tbl}`), `Missing SQL table ${tbl}`);
+    assert.ok(sql.includes(`ALTER TABLE public.${tbl} ENABLE ROW LEVEL SECURITY`), `Missing RLS on ${tbl}`);
+  }
+  assert.ok(sql.includes('CREATE POLICY bids_blind_read ON public.frt_load_bids'), 'Blind auction RLS required');
+  assert.ok(sql.includes('CREATE OR REPLACE FUNCTION public.rpc_instant_book_load('));
+  assert.ok(sql.includes('CREATE OR REPLACE FUNCTION public.rpc_accept_freight_bid('));
+  assert.ok(sql.includes('CREATE OR REPLACE FUNCTION public.rpc_submit_epod_offline('));
+});
+
+test('v51 Phase 4 Full Super-Platform E2E: Shortage e-POD -> Auto Dispute -> Partial Split -> Automated Payout Batch -> Double-Entry Zero-Drift', () => {
+  const store = new Map();
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder,
+    navigator: { onLine: true, vibrate: () => {} },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    document: {
+      hidden: false,
+      documentElement: { attrs: { 'data-theme': 'dark' }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } },
+      addEventListener: () => {},
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  for (const fn of ['kora-core.js', 'kora-events.js', 'kora-escrow.js', 'kora-commerce.js', 'kora-freight.js', 'kora-platform.js']) {
+    vm.runInNewContext(fs.readFileSync('./' + fn, 'utf8'), sandbox, { filename: fn });
+  }
+
+  const K = sandbox.Kora;
+  const E = sandbox.KoraEscrow;
+  const C = sandbox.KoraCommerce;
+  const F = sandbox.KoraFreight;
+  const P = sandbox.KoraPlatform;
+
+  // 1. Checkout via Escrow (10 units * 1000 = 10,000 + 2,000 freight = 12,000 ETB)
+  const ck = C.checkoutItems([
+    { id: 'inv_it_1', itemId: 'it_1', title: 'Metal Pack', seller: K.getOrgName(), qty: 10, unit: 'Carton', basePrice: 1000 }
+  ], { paymentMode: 'ESCROW', gateway: 'TELEBIRR', buyerName: 'Buyer Disputer', freightEtb: 2000, idempotencyKey: 'e2e_v51_1' });
+  assert.equal(ck.ok, true);
+  const sub = ck.subOrders[0];
+  const load = K.state.frtLoads[0];
+
+  // 2. Book 3PL Carrier, Dispatch, and Deliver with 2-unit shortage -> Auto-opens Dispute Case!
+  assert.equal(F.instantBookLoad(load.id, 'car_3pl_1').ok, true);
+  assert.equal(F.dispatchLoadInTransit(load.id).ok, true);
+  const ep = F.submitEpod({
+    loadId: load.id, otpCode: load.otpCode, receiverName: 'Site Mgr',
+    deliveredQtyMap: { it_1: 8 }, geoLat: load.dropLat, geoLng: load.dropLng
+  });
+  assert.equal(ep.ok, true);
+  assert.equal(sub.state, 'DISPUTED');
+  assert.equal(K.state.mktDisputes.length, 1, 'SUB_ORDER_DISPUTED event must auto-create Dispute Case');
+  const disp = K.state.mktDisputes[0];
+  assert.equal(disp.status, 'OPEN');
+
+  // 3. Resolve Dispute with Partial Split: 2,000 refund to buyer + 2,000 to carrier + 8,000 to seller
+  const badSplit = P.resolveDispute(disp.id, { buyerRefundEtb: 15000, carrierReleaseEtb: 1000 });
+  assert.equal(badSplit.ok, false);
+  assert.equal(badSplit.error, 'SPLIT_EXCEEDS_ESCROW');
+
+  const res = P.resolveDispute(disp.id, { buyerRefundEtb: 2000, carrierReleaseEtb: 2000, resolutionNote: '2 units short compensated' });
+  assert.equal(res.ok, true);
+  assert.equal(disp.status, 'RESOLVED_PARTIAL');
+  assert.equal(disp.sellerReleaseEtb, 8000);
+  assert.equal(sub.state, 'SETTLED');
+  assert.equal(E.verifyLedgerInvariant('ETB').escrowBalanceMinor, 0);
+
+  // 4. Automated Payout Batch sweeps Seller (8,000) & Carrier (2,000) -> PAYOUT_CLEARING (10,000 total)
+  const payablesBefore = E.getPayableBalances('ETB');
+  assert.equal(payablesBefore.length, 2);
+  const pb = P.executePayoutBatch({ gateway: 'CBE_BANK', bankRef: 'FT261299', idempotencyKey: 'pb_e2e_1' });
+  assert.equal(pb.ok, true);
+  assert.equal(pb.batch.totalEtb, 10000);
+  assert.equal(pb.batch.recipientCount, 2);
+  assert.equal(E.getPayableBalances('ETB').length, 0, 'All payables must be cleared to 0 after Payout Batch');
+
+  // Idempotency replay of Payout Batch -> zero duplicate disbursement
+  const dupPb = P.executePayoutBatch({ gateway: 'CBE_BANK', idempotencyKey: 'pb_e2e_1' });
+  assert.equal(dupPb.status, 'already_executed');
+
+  // Verify strict Double-Entry Invariant holds after Hold + Dispute Split + Payout Disbursement!
+  const inv = E.verifyLedgerInvariant('ETB');
+  assert.equal(inv.balanced, true, 'Double-Entry Ledger must balance with zero drift');
+  assert.equal(inv.netAccountSumMinor, 0);
+  assert.equal(E.getEscrowSummary('ETB').payoutClearedEtb, 10000);
+});
+
+test('v51 Phase 4 Scorecards, Carrier KYC, Multi-Role Portal Switcher RBAC & SQL Contracts', () => {
+  const store = new Map();
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder,
+    navigator: { onLine: true, vibrate: () => {} },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    document: {
+      hidden: false,
+      documentElement: { attrs: { 'data-theme': 'dark' }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } },
+      addEventListener: () => {},
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  for (const fn of ['kora-core.js', 'kora-events.js', 'kora-escrow.js', 'kora-commerce.js', 'kora-freight.js', 'kora-platform.js']) {
+    vm.runInNewContext(fs.readFileSync('./' + fn, 'utf8'), sandbox, { filename: fn });
+  }
+
+  const K = sandbox.Kora;
+  const P = sandbox.KoraPlatform;
+
+  // Scorecards & KYC toggle
+  const sc = P.computeScorecards();
+  assert.ok(sc.sellers.length >= 1 && sc.carriers.length >= 1);
+  const kycRes = P.toggleCarrierKyc('car_mkt_1');
+  assert.equal(kycRes.ok, true);
+  assert.equal(kycRes.carrier.kycVerified, false);
+  assert.equal(P.toggleCarrierKyc('car_mkt_1').carrier.kycVerified, true);
+
+  // Owner can switch across all 5 portals (AUTO, BUYER, SELLER, CARRIER, ADMIN)
+  assert.equal(P.switchPortal('CARRIER').ok, true);
+  assert.equal(K.state.activeMainTab, 'dispatch');
+  assert.equal(P.switchPortal('ADMIN').ok, true);
+  assert.equal(K.state.activeMainTab, 'setup:platform');
+
+  // Non-owner (Driver) MUST be blocked from escalating into ADMIN portal or running payouts!
+  K.state.activeUserId = 'u_drv';
+  assert.equal(P.switchPortal('ADMIN').ok, false);
+  assert.equal(P.switchPortal('ADMIN').error, 'PORTAL_FORBIDDEN');
+  assert.equal(P.executePayoutBatch({ gateway: 'TELEBIRR' }).error, 'FORBIDDEN');
+
+  // Verify Phase 4 SQL Migration Schema, RLS & Atomic RPCs
+  const sql = fs.readFileSync('./supabase/migrations/20261226_v47_payouts_disputes_scorecards.sql', 'utf8');
+  for (const tbl of ['fin_payout_batches', 'fin_payout_items', 'mkt_disputes', 'plt_entity_scorecards']) {
+    assert.ok(sql.includes(`CREATE TABLE IF NOT EXISTS public.${tbl}`), `Missing SQL table ${tbl}`);
+    assert.ok(sql.includes(`ALTER TABLE public.${tbl} ENABLE ROW LEVEL SECURITY`), `Missing RLS on ${tbl}`);
+  }
+  assert.ok(sql.includes('PAYOUT_CLEARING'));
+  assert.ok(sql.includes('CREATE OR REPLACE FUNCTION public.rpc_execute_payout_batch('));
+  assert.ok(sql.includes('CREATE OR REPLACE FUNCTION public.rpc_resolve_dispute_split('));
+  assert.ok(sql.includes('CREATE OR REPLACE FUNCTION public.fn_upsert_fx_rates_batch('));
+  assert.ok(sql.includes('CREATE OR REPLACE FUNCTION public.fn_prune_old_telemetry('));
+});
+
+test('v51 Uber Freight Grade: Smart Matching (Pickup/FSR/Eurotracker/Trailer), Auto-Geofence, Detention Fee, Strict e-POD Trust Gate & Offline Queue', async () => {
+  const store = new Map();
+  let onlineFlag = true;
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder,
+    navigator: { get onLine() { return onlineFlag; }, vibrate: () => {} },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    document: {
+      hidden: false,
+      head: { appendChild: () => {} },
+      createElement: () => ({ id: '', textContent: '' }),
+      documentElement: { attrs: { 'data-theme': 'dark' }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } },
+      addEventListener: () => {},
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  for (const fn of ['kora-core.js', 'kora-events.js', 'kora-escrow.js', 'kora-commerce.js', 'kora-freight.js', 'kora-freight-driver.js']) {
+    vm.runInNewContext(fs.readFileSync('./' + fn, 'utf8'), sandbox, { filename: fn });
+  }
+
+  const K = sandbox.Kora;
+  const F = sandbox.KoraFreight;
+  const D = sandbox.KoraDriver;
+
+  // 1. Vehicle aliases (Pickup, FSR, Eurotracker, Trailer) & transparent itemized rate breakdown
+  assert.equal(F.normalizeVehicleClass('Pickup'), 'PICKUP');
+  assert.equal(F.normalizeVehicleClass('FSR'), 'ISUZU_FSR');
+  assert.equal(F.normalizeVehicleClass('Eurotracker'), 'SINO_20T');
+  assert.equal(F.normalizeVehicleClass('Trailer'), 'FLATBED_40FT');
+  const quote = F.calculateFreightRate({ distanceKm: 40, weightKg: 18000, vehicleClass: 'Eurotracker', roadCondition: 'HEAVY' });
+  assert.equal(quote.vehicleClass, 'SINO_20T');
+  assert.ok(quote.breakdown.baseChargeEtb > 0 && quote.breakdown.distanceChargeEtb > 0 && quote.breakdown.fuelSurchargeEtb > 0);
+  assert.equal(quote.detentionRatePerHrEtb, 500);
+
+  // 2. Smart Matching ranks carriers by capacity & deadhead distance (22T load filters out 7T FSR & 20T Eurotracker -> selects 35T Trailer!)
+  const heavyLoad = F.createFreightLoad({
+    pickupName: 'Main WH', pickupLat: 8.91, pickupLng: 38.76,
+    dropoffName: 'Adama', dropLat: 8.54, dropLng: 39.27,
+    weightKg: 22000, vehicleReq: 'Trailer', bookingMode: 'INSTANT'
+  }).load;
+  const ranked = F.rankCarriersForLoad(heavyLoad);
+  assert.equal(ranked.length, 1, 'Only 35T Trailer satisfies 22,000kg capacity requirement');
+  assert.equal(ranked[0].id, 'car_trl_1');
+  assert.ok(ranked[0].matchScore > 0 && ranked[0].matchScore <= 100);
+
+  // 3. Assign, Dispatch & Automatic Arrival Geofencing (<= 500m triggers ARRIVED + Geofence Event + Detention clock)
+  assert.equal(F.instantBookLoad(heavyLoad.id, 'car_trl_1').ok, true);
+  assert.equal(F.dispatchLoadInTransit(heavyLoad.id).ok, true);
+  let arrivalEvent = null;
+  sandbox.KoraEvents.on('GEOFENCE_DROPOFF_ARRIVED', (ev) => { arrivalEvent = ev; });
+
+  const pingArr = F.recordTelemetryPing({ loadId: heavyLoad.id, lat: heavyLoad.dropLat, lng: heavyLoad.dropLng, speedKmh: 0 });
+  assert.equal(pingArr.ok, true);
+  assert.equal(heavyLoad.status, 'ARRIVED', 'Entering <= 500m dropoff geofence must auto-transition to ARRIVED');
+  assert.ok(arrivalEvent && arrivalEvent.eventName === 'GEOFENCE_DROPOFF_ARRIVED');
+  assert.ok(heavyLoad.arrivedDropoffAt > 0);
+
+  // 4. Detention / Waiting Fee (90 min free for Trailer; 150 min wait = 60 min billable = 1 hr * 650 ETB)
+  heavyLoad.arrivedDropoffAt = Date.now() - 150 * 60000;
+  const det = F.calculateDetentionFee(heavyLoad);
+  assert.equal(det.billableMins, 60);
+  assert.equal(det.detentionFeeEtb, 650);
+
+  // 5. Strict Zero-Bypass e-POD Trust Gate: blocks closure when no OTP/QR/Sig/Photo provided!
+  const blocked = F.submitEpod({ loadId: heavyLoad.id, receiverName: 'No Proof', allowAltProof: true });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.error, 'EPOD_PROOF_REQUIRED');
+  assert.equal(heavyLoad.status, 'ARRIVED', 'Trip must NOT close without valid e-POD proof');
+
+  // Offline e-POD via QR payload -> succeeds locally & queues in Driver Offline Queue!
+  onlineFlag = false;
+  const qrRes = F.submitEpod({
+    loadId: heavyLoad.id, qrPayload: heavyLoad.qrToken, receiverName: 'Site Eng',
+    geoLat: heavyLoad.dropLat, geoLng: heavyLoad.dropLng, allowAltProof: true
+  });
+  assert.equal(qrRes.ok, true);
+  assert.equal(qrRes.epod.qrVerified, true);
+  assert.equal(heavyLoad.status, 'DELIVERED');
+  assert.equal(D.getOfflineQueueCount(), 1, 'Offline e-POD must persist in Driver Offline Queue');
+
+  // Reconnect -> Auto-sync flushes Driver Offline Queue cleanly!
+  onlineFlag = true;
+  const syncRes = await D.syncOfflineQueue();
+  assert.equal(syncRes.synced, 1);
+  assert.equal(D.getOfflineQueueCount(), 0);
+
+  // 6. Transparent Settlement Statement includes Detention Fee & Platform Fee math
+  const st = F.computeLoadSettlement(heavyLoad);
+  assert.equal(st.detentionFeeEtb, 650);
+  assert.equal(st.grossFreightEtb, K.round2(st.baseFreightEtb + 650));
+  assert.equal(st.netCarrierPayoutEtb, K.round2(st.grossFreightEtb - st.platformFeeEtb));
+
+  // Verify v51 SQL Migration Contract
+  const sql = fs.readFileSync('./supabase/migrations/20261226_v48_freight_detention_geofence.sql', 'utf8');
+  assert.ok(sql.includes('frt_geofence_events') && sql.includes('detention_fee_minor') && sql.includes('rpc_record_geofence_event'));
+});
+
+test('v51 Amazon & Alibaba Commerce Pro: Typo-Tolerant Search, Faceted Filters, Live Stock Status, Technical Specs, Verified Reviews & Freight-Coupled Checkout', () => {
+  const store = new Map();
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder,
+    navigator: { onLine: true, vibrate: () => {} },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    document: {
+      hidden: false,
+      head: { appendChild: () => {} },
+      body: { appendChild: () => {} },
+      createElement: () => ({ id: '', textContent: '', setAttribute: () => {}, classList: { add: () => {}, remove: () => {} } }),
+      documentElement: { attrs: { 'data-theme': 'dark' }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } },
+      addEventListener: () => {},
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  for (const fn of ['kora-core.js', 'kora-events.js', 'kora-escrow.js', 'kora-commerce.js', 'kora-commerce-pdp.js', 'kora-freight.js', 'kora-platform.js']) {
+    vm.runInNewContext(fs.readFileSync('./' + fn, 'utf8'), sandbox, { filename: fn });
+  }
+
+  const K = sandbox.Kora;
+  const C = sandbox.KoraCommerce;
+  const Pdp = sandbox.KoraCommercePdp;
+
+  // 1. Publish listing with Technical Specs (size, thickness, grade, batch) & Bulk Tiers
+  const pub = C.publishItemListing({
+    itemId: 'it_1', titleAm: 'አንግል ብረት 40×40', titleEn: 'Angle Iron 40x40',
+    basePrice: 1350, moq: 5, baseUom: 'CARTON', incoterm: 'LOCAL_DELIVERY', leadTimeHrs: 12,
+    tiers: [{ minQty: 11, unitPrice: 1280 }, { minQty: 51, unitPrice: 1200 }],
+    specs: { size: '40x40mm', thickness: '2.0mm', grade: 'Q235 Steel', batch: 'B-2026-09' },
+    location: 'ዋና መጋዘን'
+  });
+  assert.equal(pub.ok, true);
+  assert.equal(pub.listing.specs.thickness, '2.0mm');
+
+  // 2. Typo-Tolerant Search ("Angl Iorn" matches "Angle Iron 40x40" & "2.0mm" spec matches!)
+  K.state.lang = 'en';
+  const fuzzy1 = Pdp.queryMarketplace({ query: 'Angl Iorn' });
+  assert.ok(fuzzy1.items.some((x) => x.itemId === 'it_1'), 'Typo-tolerant search must match Angle Iron with typos');
+  const specFilter = Pdp.queryMarketplace({ spec: '2.0mm' });
+  assert.equal(specFilter.items.length, 1);
+  assert.equal(specFilter.items[0].itemId, 'it_1');
+
+  // 3. Live Stock Status (In Stock vs Low Stock vs Lead Time)
+  const it1 = K.state.inventory.find((x) => x.id === 'it_1');
+  assert.equal(Pdp.getLiveStockStatus(pub.listing, it1).code, 'IN_STOCK');
+  it1.branchStock = { 'ዋና መጋዘን': 6 }; K.invalidateCaches();
+  assert.equal(Pdp.getLiveStockStatus(pub.listing, it1).code, 'LOW_STOCK');
+  it1.branchStock = { 'ዋና መጋዘን': 0 }; K.invalidateCaches();
+  assert.equal(Pdp.getLiveStockStatus(pub.listing, it1).code, 'LEAD_TIME');
+  // Restore stock for checkout test
+  it1.branchStock = { 'ዋና መጋዘን': 80 }; K.invalidateCaches();
+
+  // 4. Freight-Coupled Express Estimate + Verified Buyer Review after Settlement
+  const frtEst = Pdp.estimateOrderFreight([{ itemId: 'it_1', qty: 10 }], 20);
+  assert.ok(frtEst.estimatedRateEtb > 0 && frtEst.etaMinutes > 0);
+
+  // Unverified review before purchase
+  const rev1 = Pdp.submitReview({ listingId: pub.listing.id, rating: 4, comment: 'Good specs' });
+  assert.equal(rev1.ok, true);
+  assert.equal(rev1.review.verifiedPurchase, false);
+
+  // Complete a purchase -> SETTLED -> subsequent review automatically earns verifiedPurchase = true!
+  const ck = C.checkoutItems([
+    { id: pub.listing.id, itemId: 'it_1', title: pub.listing.title, seller: pub.listing.seller, qty: 5, unit: 'Carton', appliedPriceEtb: 1350 }
+  ], { paymentMode: 'ESCROW', freightEtb: frtEst.estimatedRateEtb, idempotencyKey: 'ck_rev_v51' });
+  const sub = ck.subOrders[0];
+  C.transitionSubOrder(sub.id, 'ASSIGNED', { expectedVersion: sub.stateVersion });
+  C.transitionSubOrder(sub.id, 'IN_TRANSIT', { expectedVersion: sub.stateVersion });
+  C.transitionSubOrder(sub.id, 'EPOD_VERIFIED', { expectedVersion: sub.stateVersion });
+  C.transitionSubOrder(sub.id, 'SETTLED', { expectedVersion: sub.stateVersion });
+
+  const rev2 = Pdp.submitReview({ listingId: pub.listing.id, rating: 5, comment: 'Exact thickness & on-time delivery!' });
+  assert.equal(rev2.ok, true);
+  assert.equal(rev2.review.verifiedPurchase, true, 'Buyer with SETTLED order must earn Verified Purchase badge');
+  const rSum = Pdp.getReviewSummary(pub.listing.id);
+  assert.equal(rSum.count, 2);
+  assert.equal(rSum.avg, 4.5);
+  assert.equal(rSum.verifiedCount, 1);
+
+  // 5. Verify Sticky PDP Bar, Zero Placeholders & v51 SQL Migration Contract
+  const pdpSrc = fs.readFileSync('./kora-commerce-pdp.js', 'utf8');
+  assert.ok(pdpSrc.includes('km-pdp-sticky'), 'PDP must include sticky Buy/RFQ bottom bar');
+  assert.ok(!pdpSrc.includes('TODO'), 'Production code must contain zero TODO placeholders');
+  const sql = fs.readFileSync('./supabase/migrations/20261226_v49_commerce_reviews_specs.sql', 'utf8');
+  assert.ok(sql.includes('specs_json') && sql.includes('mkt_reviews') && sql.includes('rpc_submit_verified_review'));
+});
+
+test('v51 Release Candidate Audit Hardening: Anti-Fraud OTP Masking, Zero QR Backdoor, Bilingual Errors, Official Waybill/Invoice & Deadlock-Free Atomic Checkout SQL', () => {
+  const store = new Map();
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder,
+    navigator: { onLine: true, vibrate: () => {} },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    document: {
+      hidden: false,
+      head: { appendChild: () => {} },
+      body: { appendChild: () => {} },
+      createElement: () => ({ id: '', textContent: '', setAttribute: () => {}, classList: { add: () => {}, remove: () => {} } }),
+      documentElement: { attrs: { 'data-theme': 'dark' }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } },
+      addEventListener: () => {},
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  for (const fn of ['kora-core.js', 'kora-events.js', 'kora-escrow.js', 'kora-commerce.js', 'kora-commerce-pdp.js', 'kora-freight.js', 'kora-platform.js']) {
+    vm.runInNewContext(fs.readFileSync('./' + fn, 'utf8'), sandbox, { filename: fn });
+  }
+
+  const K = sandbox.Kora;
+  const C = sandbox.KoraCommerce;
+  const F = sandbox.KoraFreight;
+
+  // 1. Anti-Fraud OTP Masking: Owner/Seller can view OTP; Driver or CARRIER portal MUST NOT!
+  K.state.activeUserId = 'u_owner';
+  K.state.activePortal = 'AUTO';
+  assert.equal(F.canViewSecretOtp(), true);
+  K.state.activePortal = 'CARRIER';
+  assert.equal(F.canViewSecretOtp(), false, 'CARRIER portal must NEVER see Buyer secret OTP');
+  K.state.activePortal = 'AUTO';
+  K.state.activeUserId = 'u_drv';
+  assert.equal(F.canViewSecretOtp(), false, 'Driver role must NEVER see Buyer secret OTP');
+  K.state.activeUserId = 'u_owner';
+
+  // 2. Bilingual Error Translator (Zero raw UPPER_SNAKE codes shown to users)
+  K.state.lang = 'am';
+  const amErr = K.formatError('INSUFFICIENT_STOCK', { item: 'Angle 40x40', available: 3 });
+  assert.ok(amErr.includes('በቂ ዕቃ የለም') && amErr.includes('Angle 40x40') && !amErr.includes('INSUFFICIENT_STOCK'));
+  K.state.lang = 'en';
+  const enErr = K.formatError('LOAD_ALREADY_TAKEN');
+  assert.ok(enErr.includes('another carrier') && !enErr.includes('LOAD_ALREADY_TAKEN'));
+
+  // 3. Official Waybill (BOL) & Marketplace Commercial Invoice HTML generation
+  const ck = C.checkoutItems([
+    { id: 'inv_it_1', itemId: 'it_1', title: 'Steel Pack', seller: K.getOrgName(), qty: 4, unit: 'Carton', basePrice: 1350 }
+  ], { paymentMode: 'ESCROW', buyerName: 'Buyer Audit', deliveryAddress: 'Bole', freightEtb: 1500, idempotencyKey: 'ck_v51_doc' });
+  assert.equal(ck.ok, true);
+  const sub = ck.subOrders[0];
+  const load = K.state.frtLoads[0];
+  const invHtml = C.buildSubOrderInvoiceHtml(sub);
+  const bolHtml = F.buildWaybillHtml(load);
+  assert.ok(invHtml.includes(sub.subOrderNo) && invHtml.includes('COMMERCIAL TAX INVOICE'));
+  assert.ok(bolHtml.includes(load.loadNo) && bolHtml.includes('BILL OF LADING'));
+
+  // 4. Static Security & Concurrency Contract Verification across modules
+  const frSrc = fs.readFileSync('./kora-freight.js', 'utf8');
+  const cmSrc = fs.readFileSync('./kora-commerce.js', 'utf8');
+  const pdpSrc = fs.readFileSync('./kora-commerce-pdp.js', 'utf8');
+  const platSrc = fs.readFileSync('./kora-platform.js', 'utf8');
+  assert.ok(!frSrc.includes('fillQrDemo'), 'fillQrDemo backdoor must be permanently removed');
+  assert.ok(!frSrc.includes('geoLat: load.dropLat,
+      geoLng: load.dropLng'), 'Hardcoded dropLat GPS spoofing must be removed');
+  assert.ok(frSrc.includes('captureRealGps') && frSrc.includes('scanEpodQrCamera'), 'Real GPS & Camera QR must be active');
+  assert.ok(frSrc.includes('withBusy(') && cmSrc.includes('withBusy(') && pdpSrc.includes('withBusy('), 'Double-submit withBusy lock required across Commerce & Freight');
+  assert.ok(!platSrc.includes("toast(r.error, 'err')"), 'Raw error codes must not leak in Platform Hub toasts');
+
+  // 5. Deadlock-Free Atomic Checkout SQL RPC Contract
+  const sql50 = fs.readFileSync('./supabase/migrations/20261226_v51_atomic_checkout_rpc.sql', 'utf8');
+  assert.ok(sql50.includes('CREATE OR REPLACE FUNCTION public.rpc_checkout_confirm('));
+  assert.ok(sql50.includes("ORDER BY (x->>'item_id')::UUID ASC"), 'Deterministic lock ordering required to prevent deadlocks');
+  assert.ok(sql50.includes('FOR UPDATE'), 'Row-level lock required for concurrent stock checks');
+});
+
+test('v51 Client-to-Supabase 100% RPC Contract Alignment & UUID-Safe Cloud Queue', () => {
+  const K = loadKoraRuntime();
+  assert.equal(K.isUuid('11111111-2222-4333-8444-555555555555'), true);
+  assert.equal(K.isUuid('it_1'), false);
+  assert.equal(K.isUuid('ex_12345'), false);
+
+  // Local demo branches have non-UUID IDs -> getBranchIdByName safely returns null (zero Postgres 22P02 crashes!)
+  assert.equal(K.getBranchIdByName('ዋና መጋዘን'), null);
+
+  // Cloud bootstrap with real UUIDs populates lookups cleanly
+  const brUuid = '11111111-2222-4333-8444-555555555555';
+  const bkUuid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const orgUuid = '99999999-8888-4777-8666-555555555555';
+  K.mapCloudBootstrapToState({
+    success: true,
+    organization: { id: orgUuid },
+    branches: [{ id: brUuid, name: 'ዋና መጋዘን', code: 'WH1', branch_type: 'warehouse' }],
+    banks: [{ id: bkUuid, name: 'ንግድ ባንክ', account_no: '1000', opening_balance: 50000, is_cash: false }],
+    items: []
+  });
+  assert.equal(K.getBranchIdByName('ዋና መጋዘን'), brUuid);
+  assert.equal(K.getBankIdByName('ንግድ ባንክ'), bkUuid);
+  assert.equal(K.getCloudOrgId(), orgUuid);
+
+  // Verify every frontend RPC name is aligned with live Supabase DB (zero dead/mismatched RPCs!)
+  const trade = fs.readFileSync('./kora-trade.js', 'utf8');
+  const ops = fs.readFileSync('./kora-ops.js', 'utf8');
+  const admin = fs.readFileSync('./kora-admin.js', 'utf8');
+  const comm = fs.readFileSync('./kora-commerce.js', 'utf8');
+  const sql51 = fs.readFileSync('./supabase/migrations/20261226_v51_remaining_cloud_rpcs.sql', 'utf8');
+
+  assert.ok(trade.includes("'rpc_post_sale_v2'") && trade.includes('p_doc_no: invNo'), 'Sale sync must call live rpc_post_sale_v2');
+  assert.ok(trade.includes("'rpc_post_bank_transfer'") && trade.includes('p_from_bank_id'), 'Bank transfer sync must call rpc_post_bank_transfer');
+  assert.ok(!trade.includes("'rpc_toggle_purchase_void'"), 'Non-existent rpc_toggle_purchase_void must not be called');
+  assert.ok(trade.includes('p_credit_id: c.id') && trade.includes('p_ft_ref:'), 'Credit sync must match live rpc_credit_action params');
+  assert.ok(ops.includes("'rpc_receive_supplier_delivery'") && ops.includes("'rpc_transfer_dispatch'") && ops.includes("'rpc_submit_adjustment'"), 'Ops sync must align with live ERP RPCs');
+  assert.ok(!ops.includes("'rpc_commit_tally_audit'"), 'Non-existent rpc_commit_tally_audit must be replaced by rpc_submit_adjustment');
+  assert.ok(admin.includes('p_bank_id: K.getBankIdByName(bank)') && admin.includes('p_branch_id: K.getBranchIdByName(branch)'), 'Expense sync must pass UUID bank/branch IDs');
+  assert.ok(comm.includes('p_branch_id: K.getBranchIdByName(targetBr)') && comm.includes("'rpc_checkout_confirm'"), 'Commerce sync must pass p_branch_id & wire rpc_checkout_confirm');
+  for (const fn of ['rpc_warehouse_move', 'rpc_release_stock_reservation', 'rpc_payment_webhook_confirm', 'rpc_instant_book_load', 'rpc_accept_freight_bid', 'rpc_submit_verified_review', 'rpc_resolve_dispute_split']) {
+    assert.ok(sql51.includes(`CREATE OR REPLACE FUNCTION public.${fn}(`), `Missing harmonized companion RPC ${fn}`);
+  }
+});
