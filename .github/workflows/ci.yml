@@ -1,1 +1,23 @@
+name: KoraStock CI Quality & Security Gate
 
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Syntax check all JavaScript modules
+        run: |
+          for f in kora-core.js kora-events.js kora-grid.js kora-trade.js kora-ops.js kora-admin.js kora-escrow.js kora-commerce.js kora-commerce-pdp.js kora-freight.js kora-freight-driver.js kora-platform.js kora-design-system.js sw.js; do
+            node --check "$f"
+          done
+      - name: Run KoraStock v51 Unit & Contract Tests
+        run: node --test tests/korastock.v51.test.mjs
