@@ -553,6 +553,7 @@
     const all = K.commerce?.getAllMarketplaceListings?.('all') || [];
     const lst = all.find((x) => K.sameId(x.id, listingId));
     if (!lst) return;
+    K.discovery?.trackSignal?.({ signalType: 'share', listingId: lst.id, category: lst.category });
 
     const res = await getOrCreateShareLink(lst.id);
     const shareUrl = res.ok ? res.shareUrl : buildShareUrl(ensureBrokerState().brokerCode, lst.id);

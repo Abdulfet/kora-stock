@@ -323,6 +323,8 @@
           </div>
         </div>` : ''}
 
+      ${global.KoraIntel ? global.KoraIntel.renderSmartInsightsCardHtml() : ''}
+
       <div class="card">
         <b style="font-size:13px;">${K.esc(K.L('ፈጣን ሥራዎች', 'Quick Actions'))}</b>
         <div class="quick-grid">

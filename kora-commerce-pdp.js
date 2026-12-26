@@ -413,6 +413,39 @@
         background: var(--km-surface); border: 1px solid var(--km-border-subtle);
       }
 
+      /* ===== Role-Aware Smart Discovery Carousels (Amazon / Alibaba / TikTok Shop) ===== */
+      .km-rail-sec { display: flex; flex-direction: column; gap: 7px; margin-bottom: 4px; }
+      .km-rail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .km-rail-title { font-size: 13px; font-weight: 800; color: var(--text); letter-spacing: -0.01em; }
+      .km-rail-sub { font-size: 11px; color: var(--muted); font-weight: 600; }
+      .km-hscroll {
+        display: flex; gap: 9px; overflow-x: auto; padding-bottom: 4px;
+        scrollbar-width: none; -webkit-overflow-scrolling: touch;
+      }
+      .km-hscroll::-webkit-scrollbar { display: none; }
+      .km-mini-card {
+        width: 142px; flex-shrink: 0; border-radius: 12px; overflow: hidden;
+        background: var(--km-surface); border: 1px solid var(--km-border-subtle);
+        display: flex; flex-direction: column; cursor: pointer;
+      }
+      .km-mini-img {
+        position: relative; width: 100%; aspect-ratio: 1 / 1; background: var(--km-media-bg);
+        display: flex; align-items: center; justify-content: center; overflow: hidden;
+      }
+      .km-mini-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+      .km-mini-body { padding: 7px 8px; display: flex; flex-direction: column; gap: 2px; }
+      .km-mini-t {
+        font-size: 11.5px; font-weight: 700; color: var(--text); line-height: 1.35;
+        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+      }
+      .km-mini-p { font-size: 12.5px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
+      .km-mini-badge { font-size: 10px; font-weight: 700; color: var(--km-bulk-ink); font-variant-numeric: tabular-nums; }
+      .km-fallback-banner {
+        grid-column: 1 / -1; padding: 14px; border-radius: 14px;
+        background: var(--km-surface); border: 1px solid var(--km-border-subtle);
+        display: flex; flex-direction: column; gap: 8px;
+      }
+
       /* ===== Full Mobile Product Detail Sheet (PDP) with Photo Carousel ===== */
       .km-carousel-main {
         position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: 250px;
@@ -721,11 +754,11 @@
     });
   }
 
-  function queryMarketplace({ sub = 'all', query = '', category = 'ALL', availability = 'ALL', location = 'ALL', spec = 'ALL', priceBand = 'ALL', sortBy = 'RELEVANCE' } = {}) {
+  function queryMarketplace({ sub = 'all', query = '', category = 'ALL', availability = 'ALL', location = 'ALL', spec = 'ALL', priceBand = 'ALL', sortBy = 'RELEVANCE', roleMode = 'BUYER' } = {}) {
     const enriched = enrichListings(sub);
     const q = String(query || '').trim();
 
-    const matched = [];
+    const preFiltered = [];
     for (const item of enriched) {
       if (category && category !== 'ALL' && (item.category || '').trim() !== category) continue;
       if (availability && availability !== 'ALL' && item.stockStatus.code !== availability) continue;
@@ -734,18 +767,32 @@
       if (priceBand === 'UNDER_1K' && item.basePrice >= 1000) continue;
       if (priceBand === '1K_5K' && (item.basePrice < 1000 || item.basePrice > 5000)) continue;
       if (priceBand === 'OVER_5K' && item.basePrice <= 5000) continue;
+      preFiltered.push(item);
+    }
 
-      const score = fuzzyMatchScore(q, item._searchText);
-      if (q && score <= 0) continue;
-      matched.push({ ...item, _score: score });
+    let matched = [];
+    let isFallback = false;
+    let fallbackItems = [];
+
+    if (K.discovery?.rankListings) {
+      const ranked = K.discovery.rankListings(preFiltered, { query: q, roleMode });
+      matched = ranked.items;
+      isFallback = ranked.isFallback;
+      fallbackItems = ranked.fallbackItems;
+    } else {
+      for (const item of preFiltered) {
+        const score = fuzzyMatchScore(q, item._searchText);
+        if (q && score <= 0) continue;
+        matched.push({ ...item, _score: score });
+      }
+      matched.sort((a, b) => (b._score - a._score) || (b.stockStatus.qty - a.stockStatus.qty));
     }
 
     if (sortBy === 'PRICE_ASC') matched.sort((a, b) => a.basePrice - b.basePrice);
     else if (sortBy === 'PRICE_DESC') matched.sort((a, b) => b.basePrice - a.basePrice);
     else if (sortBy === 'RATING') matched.sort((a, b) => (b.reviews.avg - a.reviews.avg) || (b.trust.onTimeRate - a.trust.onTimeRate));
-    else matched.sort((a, b) => (b._score - a._score) || (b.stockStatus.qty - a.stockStatus.qty));
 
-    return { items: matched, totalSource: enriched.length, allEnriched: enriched };
+    return { items: matched, isFallback, fallbackItems, totalSource: enriched.length, allEnriched: enriched };
   }
 
   // ---------------------------------------------------------------------------
@@ -891,6 +938,7 @@
     ensurePdpCss();
     const item = enrichListings('all').find((x) => K.sameId(x.id, listingId));
     if (!item) return;
+    K.discovery?.trackSignal?.({ signalType: 'view', listingId: item.id, category: item.category });
     pdpState = { open: true, listingId: item.id, qty: Math.max(1, item.moq || 1), uom: item.baseUom || 'PCS', photoIdx: 0 };
     renderPdpSheet();
     K.ui?.ensureBackGuard?.();
@@ -992,6 +1040,11 @@
               </tbody>
             </table>
           </div>
+
+          ${(() => {
+            const fbt = K.discovery?.getFrequentlyBoughtTogether?.(item, enrichListings('all'), 6) || [];
+            return fbt.length ? buildMiniCarouselHtml(K.L('አብረው የሚገዙ (Frequently Bought Together)', 'Frequently Bought Together'), '', fbt, fmt) : '';
+          })()}
 
           <div class="card">
             <div class="card-row">
@@ -1244,15 +1297,56 @@
   // ---------------------------------------------------------------------------
   // 9. High-Density 2-Column Product Grid, Earn / Broker Hub & Seller Studio
   // ---------------------------------------------------------------------------
-  function buildProductCardsHtml(list, fmt) {
+  function buildMiniCarouselHtml(title, subtitle, items, fmt, mode = 'buyer') {
+    if (!Array.isArray(items) || !items.length) return '';
+    return `
+      <section class="km-rail-sec">
+        <div class="km-rail-head">
+          <span class="km-rail-title">${K.esc(title)}</span>
+          ${subtitle ? `<span class="km-rail-sub">${K.esc(subtitle)}</span>` : ''}
+        </div>
+        <div class="km-hscroll">
+          ${items.map((a) => {
+            const gallery = K.media?.getListingGallery?.(a) || [];
+            const img = gallery[0]?.src || K.getSafeImgSrc(K.getAttachment(a.photoRef));
+            const safeId = K.escJs(a.id);
+            let micro = '';
+            if (mode === 'broker') micro = K.affiliate?.formatCommissionBadge?.(a, fmt) || '';
+            else if (a._discountPct > 0) micro = `-${a._discountPct}% · ${fmt(a._bestBulkPrice)}`;
+            else if (a.tiers?.[0]) micro = `${K.fmtNum(a.tiers[0].minQty)}+ · ${fmt(a.tiers[0].unitPrice)}`;
+            return `
+              <div class="km-mini-card" onclick="KoraCommercePdp.openPdpSheet('${safeId}')">
+                <div class="km-mini-img">
+                  ${img ? `<img src="${K.esc(img)}" alt="${K.esc(a.title)}" loading="lazy" decoding="async">` : buildCategoryPlaceholderSvg(a.category, a.title)}
+                </div>
+                <div class="km-mini-body">
+                  <span class="km-mini-t">${K.esc(a.title)}</span>
+                  <span class="km-mini-p">${K.esc(fmt(a.basePrice))}</span>
+                  ${micro ? `<span class="km-mini-badge">${K.esc(micro)}</span>` : ''}
+                </div>
+              </div>`;
+          }).join('')}
+        </div>
+      </section>`;
+  }
+
+  function buildProductCardsHtml(list, fmt, fallbackMeta = null) {
     if (!list.length) {
-      return `<div style="grid-column:1/-1;">${global.KoraUX
-        ? global.KoraUX.emptyHtml(
-            K.L('ምንም ምርት አልተገኘም', 'No matching products'),
-            K.L('ፍለጋውን ወይም ማጣሪያውን ያስተካክሉ', 'Try adjusting your search or filters'),
-            `<button type="button" class="km-btn-primary" style="min-height:38px;padding:0 18px;" onclick="KoraCommercePdp.resetFilters()">${K.esc(K.L('ሁሉንም አሳይ', 'Show All'))}</button>`
-          )
-        : `<div class="muted-sm" style="text-align:center;padding:24px;">${K.esc(K.t('noData'))}</div>`}</div>`;
+      const q = String(fallbackMeta?.query || '').trim();
+      const fbItems = Array.isArray(fallbackMeta?.fallbackItems) ? fallbackMeta.fallbackItems : [];
+      const banner = `
+        <div class="km-fallback-banner">
+          <b style="font-size:14px;">${K.esc(q ? K.L(`«${q}» በቀጥታ አልተገኘም`, `No exact match for "${q}"`) : K.L('ምንም ምርት አልተገኘም', 'No matching products'))}</b>
+          <span class="muted-sm">${K.esc(K.L('ተቀራራቢ ምርቶችን ከታች ይመልከቱ ወይም በ1 ንክኪ በRFQ ይጠይቁ።', 'Explore closest related items below or request a custom wholesale quote (RFQ).'))}</span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:2px;">
+            <button type="button" class="km-btn-primary" style="min-height:42px;" onclick="KoraCommerce.openCustomRfqModal('${K.escJs(q)}')">${K.esc(K.L('በRFQ ጠይቅ (Request Quote)', 'Request via RFQ'))}</button>
+            <button type="button" class="km-btn-ghost" style="min-height:42px;" onclick="KoraCommercePdp.resetFilters()">${K.esc(K.L('ሁሉንም አሳይ', 'Show All'))}</button>
+          </div>
+        </div>`;
+      if (fbItems.length) {
+        return banner + buildProductCardsHtml(fbItems, fmt, null);
+      }
+      return banner;
     }
 
     const cards = list.slice(0, pageLimit).map((a) => {
@@ -1351,6 +1445,11 @@
 
         ${activeRef ? `<div class="muted-sm" style="padding:7px 10px;border-radius:9px;background:var(--km-surface-muted);">🔗 ${K.esc(K.L('ንቁ Referral ኮድ', 'Active Referral'))}: <b class="mono">${K.esc(activeRef.refCode)}</b></div>` : ''}
       </section>
+
+      ${(() => {
+        const earnPicks = K.discovery?.getCarousels?.(enrichListings('all'), { roleMode: 'BROKER' })?.highConvertEarnPicks || [];
+        return earnPicks.length ? buildMiniCarouselHtml(K.L('ከፍተኛ ኮሚሽን + ፈጣን ሽያጭ (High-Convert Earn Picks)', 'High-Convert Earn Picks'), K.L('ምርጥ የኮሚሽን ምርጫዎች', 'Top velocity'), earnPicks, fmt, 'broker') : '';
+      })()}
 
       <div class="card-row" style="margin-top:4px;">
         <b style="font-size:13.5px;">${K.esc(earnable.length ? K.L('ኮሚሽን የሚያስገኙ ምርቶች (1-Tap Share)', 'Share & Earn Products') : K.L('ለማጋራት ዝግጁ ምርቶች', 'Products Ready to Share'))}</b>
@@ -1487,7 +1586,7 @@
     const sig = `${filters.source}|${activeCat}|${q}|${filters.availability}|${filters.location}|${filters.spec}|${filters.priceBand}|${filters.sortBy}`;
     if (sig !== lastSig) { lastSig = sig; pageLimit = 48; }
     grid.className = `km-grid${viewMode === 'list' ? ' is-list' : ''}`;
-    grid.innerHTML = buildProductCardsHtml(res.items, K.commerce.fmtCurrency);
+    grid.innerHTML = buildProductCardsHtml(res.items, K.commerce.fmtCurrency, { query: q, fallbackItems: res.fallbackItems });
     const cntEl = document.getElementById('kmResCount');
     if (cntEl) cntEl.textContent = `${res.items.length} ${K.L('ምርቶች', 'items')}`;
     const clr = document.getElementById('kmSearchClr');
@@ -1594,7 +1693,16 @@
     const sig = `${filters.source}|${activeCat}|${q}|${filters.availability}|${filters.location}|${filters.spec}|${filters.priceBand}|${filters.sortBy}`;
     if (sig !== lastSig) { lastSig = sig; pageLimit = 48; }
 
+    const showDiscoveryRails = !q && activeCat === 'ALL' && activeFilterCnt === 0 && allSource.length >= 2;
+    const rails = showDiscoveryRails && K.discovery?.getCarousels ? K.discovery.getCarousels(allSource, { roleMode: 'BUYER' }) : null;
+    const railsHtml = rails ? [
+      buildMiniCarouselHtml(K.L('ለእርስዎ የተመረጡ (For You)', 'Recommended For You'), K.L('በምርጫዎ መሠረት', 'Personalized'), rails.forYou.slice(0, 6), fmt),
+      rails.recentlyViewed.length ? buildMiniCarouselHtml(K.L('በቅርብ የታዩ (Recently Viewed)', 'Recently Viewed'), '', rails.recentlyViewed, fmt) : '',
+      rails.hotWholesaleDeals.length ? buildMiniCarouselHtml(K.L('ትኩስ የጅምላ ቅናሾች (Hot Deals)', 'Hot Wholesale Deals'), K.L('ከፍተኛ ቅናሽ', 'Bulk savings'), rails.hotWholesaleDeals, fmt) : ''
+    ].filter(Boolean).join('') : '';
+
     slot.innerHTML = `
+      ${railsHtml}
       <div class="km-util-bar">
         <span id="kmResCount" class="km-util-meta">${res.items.length} ${K.esc(K.L('ምርቶች', 'items'))}${activeCat !== 'ALL' ? ` · ${K.esc(activeCat)}` : ''}</span>
         <div class="km-view-switch" role="group" aria-label="${K.esc(K.L('የእይታ ዘይቤ', 'View Mode'))}">
@@ -1602,7 +1710,7 @@
           <button type="button" class="km-view-btn ${viewMode === 'list' ? 'on' : ''}" aria-label="List" onclick="KoraCommercePdp.setViewMode('list')">${listIco}</button>
         </div>
       </div>
-      <div id="kmResultsGrid" class="km-grid${viewMode === 'list' ? ' is-list' : ''}">${buildProductCardsHtml(res.items, fmt)}</div>`;
+      <div id="kmResultsGrid" class="km-grid${viewMode === 'list' ? ' is-list' : ''}">${buildProductCardsHtml(res.items, fmt, { query: q, fallbackItems: res.fallbackItems })}</div>`;
   }
 
   function showSkeletonTransition(root, cb) {
@@ -1639,6 +1747,7 @@
       const ex = K.state.marketCart.find((x) => x.id === item.id);
       if (ex) { ex.qty = K.round4(Number(ex.qty || 0) + addQty); ex.bulkPrice = K.commerce.resolveTierPriceEtb(item.basePrice, item.tiers, ex.qty); }
       else K.state.marketCart.push({ id: item.id, itemId: item.itemId, title: item.title, seller: item.seller, basePrice: item.basePrice, bulkMin: item.tiers?.[0]?.minQty || 10, bulkPrice: tierP, qty: addQty, unit: item.unitLabel });
+      K.discovery?.trackSignal?.({ signalType: 'cart', listingId: item.id, category: item.category });
       K.vib(12);
       K.saveState();
       K.ui?.renderBottomNav?.(); K.ui?.renderView?.();
@@ -1680,6 +1789,9 @@
       if (gs) gs.value = val;
       if (searchDebounce) clearTimeout(searchDebounce);
       searchDebounce = setTimeout(() => {
+        if (String(val || '').trim().length >= 2) {
+          K.discovery?.trackSignal?.({ signalType: 'search', queryText: String(val).trim() });
+        }
         if (K.state.activeSubTab?.market && !['all', 'ads', 'catalog'].includes(K.state.activeSubTab.market)) {
           K.state.activeSubTab.market = 'all';
           K.ui?.renderView?.();
@@ -1712,6 +1824,7 @@
       const ex = K.state.marketCart.find((x) => x.id === item.id);
       if (ex) { ex.qty = K.round4(Number(ex.qty || 0) + baseQ); ex.bulkPrice = tierP; }
       else K.state.marketCart.push({ id: item.id, itemId: item.itemId, title: item.title, seller: item.seller, basePrice: item.basePrice, bulkMin: item.tiers?.[0]?.minQty || 10, bulkPrice: tierP, qty: baseQ, unit: item.unitLabel });
+      K.discovery?.trackSignal?.({ signalType: 'cart', listingId: item.id, category: item.category });
       K.saveState();
       closePdpSheet(); K.ui?.renderBottomNav?.(); K.ui?.renderSubTabs?.(); K.ui?.renderView?.();
       K.ui?.toast(`${item.title} (+${K.fmtNum(baseQ)})`, 'ok');

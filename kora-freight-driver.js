@@ -284,6 +284,22 @@
           </div>
         </div>
 
+        ${(() => {
+          const backhauls = global.KoraFreightMatcher?.findBackhaulLoadsForTrip?.(load) || [];
+          if (!backhauls.length) return '';
+          const bh = backhauls[0];
+          return `
+            <div class="kfd-hero" style="border-color:#10b981;gap:8px;padding:13px 14px;">
+              <div class="card-row">
+                <b style="color:#10b981;font-size:13px;">🔁 ${K.esc(K.L('የመመለሻ ጭነት አለ! (Smart Backhaul)', 'Backhaul Load Available!'))}</b>
+                <span class="pill emerald mono" style="font-size:10px;">${bh.backhaulScore}% Match</span>
+              </div>
+              <div style="font-size:13.5px;font-weight:700;">${K.esc(bh.pickupName)} ➔ ${K.esc(bh.dropoffName)}</div>
+              <div class="muted-sm mono">${K.esc(K.fmtMoney(bh.targetRateEtb))} · ${K.fmtNum(bh.deadheadFromDropKm)} km ${K.esc(K.L('ከማራገፊያው', 'from dropoff'))}</div>
+              <button type="button" class="kfd-sec-btn" style="border-color:#10b981;color:#10b981;width:100%;" onclick="KoraFreight.openInstantBookModal('${K.escJs(bh.id)}')">${K.esc(K.L('የመመለሻ ጭነቱን አስቀድመህ ያዝ', 'Pre-Book Return Load'))}</button>
+            </div>`;
+        })()}
+
         <div class="kfd-road-row" aria-label="Road Condition">${roadChips}</div>
 
         <div class="kfd-thumb-dock">

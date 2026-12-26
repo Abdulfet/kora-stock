@@ -832,6 +832,7 @@
     ensureRfqs().unshift(rfq);
     K.logAudit('RFQ_CREATED', rfqNo, `${lst.title} × ${baseQty} @ ${target}`);
     K.saveState();
+    K.discovery?.trackSignal?.({ signalType: 'rfq', listingId: lst.id, category: lst.category });
     K.events?.emit('RFQ_CREATED', { rfqId: rfq.id, rfqNo, listingId: lst.id, baseQty, targetPriceEtb: target }, {
       aggregateType: 'mkt_rfq', aggregateId: rfq.id, label: `RFQ: ${rfqNo}`
     });
@@ -1051,6 +1052,7 @@
       }
 
       K.affiliate?.recordPendingCommissionForSubOrder?.(sub);
+      (lines || []).forEach((ln) => K.discovery?.trackSignal?.({ signalType: 'order', listingId: ln.listingId || ln.itemId || '', category: '' }));
       ensureSubOrders().unshift(sub);
       parentOrder.subOrderIds.push(sub.id);
       subOrders.push(sub);
@@ -1218,6 +1220,50 @@
   }
 
   // ---- Modals & Tab Renderers for RFQ, Checkout Pro & Orders State Machine ----
+  // Zero-Dead-End Custom RFQ Modal (when Buyer searches an unlisted product!)
+  function openCustomRfqModal(prefillQuery = '') {
+    const qTitle = String(prefillQuery || '').trim();
+    K.ui?.openModal(K.L('ልዩ የዋጋ ጥያቄ (Custom RFQ)', 'Request Custom Quote (RFQ)'), `
+      <div class="sub-card">
+        <div class="muted-sm">${K.esc(K.L('የፈለጉት ምርት ዝርዝር ውስጥ ባይኖርም ፍላጎትዎን ይላኩ — ሻጮች ዋጋ ይመልሱልዎታል።', 'Tell suppliers what you need and receive wholesale quotes directly.'))}</div>
+        <label class="lbl">${K.esc(K.L('የምርቱ ስም / ዝርዝር', 'Product Name / Spec'))}</label>
+        <input id="crfqTitle" class="inp sm" value="${K.esc(qTitle)}" placeholder="${K.esc(K.L('ለምሳሌ: 40×40 አንግል ብረት 3mm', 'e.g. Angle Iron 40x40 3mm'))}">
+        <div class="grid-2">
+          <div><label class="lbl">${K.esc(K.t('qty'))}</label><input id="crfqQty" type="number" min="1" step="any" class="inp sm mono" value="20"></div>
+          <div><label class="lbl">${K.esc(K.L('የሚፈልጉት ዋጋ (ETB)', 'Target Price (ETB)'))}</label><input id="crfqPrice" type="number" min="0" step="any" class="inp sm mono" value="0"></div>
+        </div>
+        <input id="crfqNote" class="inp sm" placeholder="${K.esc(K.L('የማስረከቢያ ቦታ ወይም ተጨማሪ መስፈርት...', 'Delivery location or specs...'))}">
+      </div>`, `
+      <button type="button" class="btn muted" onclick="Kora.ui.closeModal()">${K.esc(K.t('cancel'))}</button>
+      <button type="button" class="btn teal" onclick="KoraCommerce.submitCustomRfqModal()">${K.esc(K.L('RFQ ላክ', 'Submit RFQ'))}</button>`);
+  }
+
+  function submitCustomRfqModal() {
+    const title = String(document.getElementById('crfqTitle')?.value || '').trim();
+    if (!title) { K.ui?.toast(K.L('የምርቱን ስም ያስገቡ', 'Enter product name'), 'warn'); return; }
+    const qty = Math.max(1, Number(document.getElementById('crfqQty')?.value || 1));
+    const target = K.round2(Math.max(0, Number(document.getElementById('crfqPrice')?.value || 0)));
+    const note = String(document.getElementById('crfqNote')?.value || '').trim();
+    const rfqNo = K.nextDocSeq('RFQ');
+    const me = K.curUser?.();
+    const rfq = {
+      id: 'rfq_' + K.uuid(), rfqNo, listingId: 'custom_' + K.uuid(), itemId: '', title,
+      seller: K.L('ሁሉም የተረጋገጡ ሻጮች', 'Verified Suppliers'),
+      buyerUserId: me?.id || 'buyer', buyerName: me?.name || K.L('ገዢ', 'Buyer'),
+      qty, baseQty: qty, uom: 'PCS', unitLabel: K.L('ፍሬ', 'Pcs'),
+      listPriceEtb: target, targetPriceEtb: target, offeredPriceEtb: null,
+      status: 'OPEN', expiresAt: Date.now() + 72 * 3600000, note,
+      history: [{ by: me?.name || 'Buyer', role: 'BUYER', priceEtb: target, note, ts: Date.now() }],
+      createdAt: Date.now()
+    };
+    ensureRfqs().unshift(rfq);
+    K.discovery?.trackSignal?.({ signalType: 'rfq', queryText: title });
+    K.logAudit('CUSTOM_RFQ_CREATED', rfqNo, `${title} × ${qty}`);
+    K.saveState();
+    K.ui?.closeModal(); K.ui?.renderSubTabs?.(); K.ui?.switchSubTab?.('rfqs');
+    K.ui?.toast(`${rfqNo} — ${K.t('savedOk')}`, 'ok');
+  }
+
   function openRfqModal(listingId) {
     const lst = getAllMarketplaceListings('all').find((x) => x.id === listingId);
     if (!lst) return;
@@ -1627,7 +1673,7 @@
     getOpenRfqCount, getActiveOrderCount,
     createRfq, counterRfq, acceptRfq, rejectRfq,
     checkoutItems, checkoutCart, transitionSubOrder, sendSubOrderToTally,
-    openRfqModal, submitRfqModal, openCounterRfqModal, openAcceptRfqModal, openCheckoutModal, confirmCheckoutModal,
+    openCustomRfqModal, submitCustomRfqModal, openRfqModal, submitRfqModal, openCounterRfqModal, openAcceptRfqModal, openCheckoutModal, confirmCheckoutModal,
     buildSubOrderInvoiceHtml, printSubOrderInvoice,
     confirmCounterRfq(id) {
       const r = counterRfq(id, document.getElementById('crPrice')?.value, document.getElementById('crHrs')?.value, document.getElementById('crNote')?.value);

@@ -170,6 +170,9 @@
   // Smart Carrier Matcher: scores online carriers by capacity fit, deadhead distance, class match & rating
   function rankCarriersForLoad(load) {
     if (!load) return [];
+    if (global.KoraFreightMatcher?.rankCarriersSmart) {
+      return global.KoraFreightMatcher.rankCarriersSmart(load, ensureCarriers());
+    }
     const reqKg = Number(load.totalWeightKg || 0);
     const reqCbm = Number(load.totalVolumeCbm || 0);
     const reqClass = normalizeVehicleClass(load.vehicleReq);
@@ -465,7 +468,7 @@
     return { ok: true, load };
   }
 
-  function instantBookLoad(loadId, carrierId, expectedVersion = null) {
+  function instantBookLoad(loadId, carrierId, expectedVersion = null, opts = {}) {
     const load = ensureLoads().find((l) => K.sameId(l.id, loadId));
     if (!load) return { ok: false, error: 'NOT_FOUND' };
     if (load.status !== 'OPEN') return { ok: false, error: 'LOAD_ALREADY_TAKEN' };
@@ -481,7 +484,7 @@
     ensureBids().forEach((b) => { if (K.sameId(b.loadId, load.id) && b.status === 'OPEN') b.status = 'REJECTED'; });
     assignCarrierInternal(load, car, load.targetRateEtb, 'INSTANT');
 
-    if (K.isUuid(load.id) && K.isUuid(car.id)) K.api?.enqueueCloudOp?.('rpc_instant_book_load', {
+    if (!opts?.skipCloudQueue && K.isUuid(load.id) && K.isUuid(car.id)) K.api?.enqueueCloudOp?.('rpc_instant_book_load', {
       p_load_id: load.id, p_carrier_id: car.id, p_expected_version: load.stateVersion - 1
     }, null, `BOOK: ${load.loadNo}`);
     return { ok: true, load };
@@ -1695,6 +1698,7 @@
             ${l.status === 'OPEN' && l.dispatchTier === 'OWN' ? `<button type="button" class="kf-ghost-btn" onclick="KoraFreight.closeLoadDetailSheet();KoraFreight.openAssignOwnModal('${safeId}')">${K.esc(K.L('የራስ መኪና', 'Own Fleet'))}</button>` : ''}
             ${l.status === 'OPEN' && l.dispatchTier !== 'OPEN_BOARD' ? `<button type="button" class="kf-ghost-btn" onclick="KoraFreight.escalateUI('${safeId}');KoraFreight.renderLoadDetailSheet()">➔ ${K.esc(l.dispatchTier === 'OWN' ? '3PL' : K.L('ክፍት ገበያ', 'Open Board'))}</button>` : ''}
             ${l.status === 'OPEN' && l.dispatchTier !== 'OWN' ? `<button type="button" class="kf-ghost-btn" onclick="KoraFreight.closeLoadDetailSheet();KoraFreight.openBidModal('${safeId}')">${K.esc(K.L('ጨረታ', 'Bids'))}${loadBids.length ? ` (${loadBids.length})` : ''}</button>` : ''}
+            ${l.status === 'OPEN' ? `<button type="button" class="kf-ghost-btn" onclick="KoraFreight.dispatchWaveUI('${safeId}')">${K.ico('zap', 'ic-xs')}<span>${K.esc(K.L('Wave Dispatch (Top 5)', 'Wave Top-5'))}</span></button>` : ''}
             ${l.status === 'OPEN' && l.dispatchTier !== 'OWN' ? `<button type="button" class="kf-ghost-btn" onclick="KoraFreight.closeLoadDetailSheet();KoraFreight.openInstantBookModal('${safeId}')">${K.esc(K.L('ፈጣን መያዝ', 'Instant Book'))}</button>` : ''}
             ${(l.status === 'ASSIGNED' || l.status === 'LOADING') ? `<button type="button" class="kf-ghost-btn" onclick="KoraFreight.closeLoadDetailSheet();KoraFreight.sendLoadToTally('${safeId}')">${K.ico('tally', 'ic-xs')}<span>${K.esc(K.t('sendToTally'))}</span></button>` : ''}
             ${['ASSIGNED', 'LOADING', 'IN_TRANSIT', 'ARRIVED'].includes(l.status) ? `<button type="button" class="kf-ghost-btn" onclick="KoraFreight.closeLoadDetailSheet();KoraDriver.openLoadInCockpit('${safeId}')">${K.ico('truck', 'ic-xs')}<span>${K.esc(K.L('የሹፌር ገጽ', 'Driver Mode'))}</span></button>` : ''}
@@ -1869,13 +1873,17 @@
     const km = Number(document.getElementById('flKm')?.value || 15);
     const kg = Number(document.getElementById('flKg')?.value || 2000);
     const veh = document.getElementById('flVeh')?.value || 'ISUZU_FSR';
-    const r = calculateFreightRate({ distanceKm: km, weightKg: kg, vehicleClass: veh });
+    const r = global.KoraFreightMatcher?.estimateDynamicFairRate
+      ? global.KoraFreightMatcher.estimateDynamicFairRate({ distanceKm: km, weightKg: kg, vehicleClass: veh })
+      : calculateFreightRate({ distanceKm: km, weightKg: kg, vehicleClass: veh });
+    const fairVal = r.suggestedRateEtb ?? r.estimatedRateEtb;
     const inp = document.getElementById('flRate');
-    if (inp) inp.value = String(r.estimatedRateEtb);
+    if (inp) inp.value = String(fairVal);
     const brEl = document.getElementById('flPriceBreak');
     if (brEl) {
       const b = r.breakdown;
-      brEl.textContent = `${K.L('መነሻ', 'Base')}:${b.baseChargeEtb} + ${K.L('ርቀት', 'Km')}:${b.distanceChargeEtb} + ${K.L('ክብደት', 'Wt')}:${b.weightChargeEtb} + Fuel:${b.fuelSurchargeEtb} | ${K.L('መቆያ', 'Det.')}:${r.detentionRatePerHrEtb}/hr`;
+      const fairSpan = r.minFairEtb ? ` · ${K.L('ተመጣጣኝ ክልል', 'Fair Range')}: ${K.fmtNum(r.minFairEtb)}–${K.fmtNum(r.maxFairEtb)} ETB (${r.demandMultiplier}×)` : '';
+      brEl.textContent = `${K.L('መነሻ', 'Base')}:${b.baseChargeEtb} + ${K.L('ርቀት', 'Km')}:${b.distanceChargeEtb} + ${K.L('ክብደት', 'Wt')}:${b.weightChargeEtb} + Fuel:${b.fuelSurchargeEtb}${fairSpan}`;
     }
   }
 
@@ -2247,10 +2255,19 @@
       });
     },
     escalateUI(loadId) { escalateWaterfall(loadId); K.ui?.renderView?.(); K.ui?.toast(K.t('savedOk'), 'ok'); },
+    dispatchWaveUI(loadId) {
+      const res = global.KoraFreightMatcher?.dispatchLoadWave?.(loadId, 1);
+      if (!res?.ok) { K.ui?.toast(K.formatError(res?.error || 'WAVE_FAILED'), 'err'); return; }
+      K.ui?.toast(K.L(`Wave #${res.waveNo} ለ${res.notifiedCount} ምርጥ ሹፌሮች ተልኳል ✓`, `Wave #${res.waveNo} sent to top ${res.notifiedCount} drivers ✓`), 'ok');
+      renderLoadDetailSheet();
+    },
     openInstantBookModal,
     confirmInstantBook(loadId, ver, btn = null) {
       K.ui?.withBusy(btn, async () => {
-        const r = instantBookLoad(loadId, document.getElementById('ibCar')?.value, ver);
+        const cid = document.getElementById('ibCar')?.value;
+        const r = global.KoraFreightMatcher?.claimLoadAtomic
+          ? global.KoraFreightMatcher.claimLoadAtomic(loadId, cid, ver)
+          : instantBookLoad(loadId, cid, ver);
         if (!r.ok) { K.ui?.toast(K.formatError(r.error, r), 'err'); return; }
         K.ui?.closeModal(); K.ui?.renderAll?.(); K.ui?.toast(K.t('savedOk'), 'ok');
       });

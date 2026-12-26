@@ -19,14 +19,17 @@ const SHELL_ASSETS = [
   './kora-admin.js',
   './kora-escrow.js',
   './kora-media-affiliate.js',
+  './kora-discovery-engine.js',
   './kora-commerce.js',
   './kora-commerce-pdp.js',
   './kora-freight.js',
+  './kora-freight-matcher.js',
   './kora-freight-driver.js',
   './kora-platform.js',
   './kora-doc-engine.js',
   './kora-message-templates.js',
   './kora-comm-hub.js',
+  './kora-intelligence.js',
   './kora-design-system.js'
 ];
 
