@@ -577,9 +577,18 @@
         attRef: photoId, sigRef: sigId, items: itemsSnap, status: 'PENDING_FINANCE', date: today
       });
 
-      K.api.enqueueCloudOp('rpc_warehouse_move', {
-        p_dir: 'IN', p_doc_no: docNo, p_branch: br, p_party: entryForm.party || '-', p_items: itemsSnap, p_date: today
-      }, null, `IN: ${docNo}`);
+      const supBrId = K.getBranchIdByName(br);
+      const supItems = itemsSnap.filter((x) => K.isUuid(x.itemId)).map((x) => ({
+        item_id: x.itemId, qty: x.qty, unit_factor: 1, unit_label: x.unit || '', remark: x.remark || ''
+      }));
+      if (supBrId && supItems.length) {
+        K.api.enqueueCloudOp('rpc_receive_supplier_delivery', {
+          p_branch_id: supBrId, p_doc_no: docNo, p_supplier: entryForm.party || '-',
+          p_fiscal_no: entryForm.fiscal || '', p_po_no: entryForm.po || '',
+          p_driver_name: entryForm.driver || '', p_plate_no: entryForm.plate || '',
+          p_receiver_name: K.curUser?.()?.name || '', p_items: supItems
+        }, null, `IN: ${docNo}`);
+      }
       K.logAudit('SUPPLIER_IN', docNo, `${entryForm.party || '-'} (${itemsSnap.length} items)`);
       entryBasket = [];
       resetEntryHeader(br);
@@ -632,9 +641,17 @@
         const dn = K.docNumInt(docNo);
         if (brObj && dn > Number(brObj.seq || 0)) brObj.seq = dn;
 
-        K.api.enqueueCloudOp('rpc_warehouse_move', {
-          p_dir: dir, p_doc_no: docNo, p_branch: br, p_party: hdr.party || '-', p_items: clean, p_date: today
-        }, null, `${dir}: ${docNo}`);
+        const mvBrId = K.getBranchIdByName(br);
+        const mvItems = clean.filter((l) => K.isUuid(l.itemId)).map((l) => ({
+          item_id: l.itemId, qty: Number(l.qty || 0), unit: l.unit || '', remark: l.remark || ''
+        }));
+        if (mvBrId && mvItems.length) {
+          K.api.enqueueCloudOp('rpc_warehouse_move', {
+            p_dir: dir, p_doc_no: docNo, p_branch_id: mvBrId,
+            p_party: hdr.party || '-', p_ref: [hdr.ref, hdr.driver, hdr.plate].filter(Boolean).join(' · ') || '-',
+            p_items: mvItems, p_idempotency_key: `wh:${dir}:${docNo}:${Date.now()}`
+          }, null, `${dir}: ${docNo}`);
+        }
         K.logAudit(`WH_${dir}`, docNo, `${br} · ${clean.length} items`);
         if (onDone) onDone();
         K.saveState(); K.ui?.renderAll(); K.grid?.refresh(); K.ui?.toast(K.t('savedOk'), 'ok');
@@ -691,6 +708,15 @@
         driver: entryForm.driver || '', plate: entryForm.plate || '', note: entryForm.note || '',
         items: itemsSnap, status: 'IN_TRANSIT', date: today
       });
+      const fBrId = K.getBranchIdByName(fromBr), tBrId = K.getBranchIdByName(toBr);
+      const trfItems = itemsSnap.filter((x) => K.isUuid(x.itemId)).map((x) => ({ item_id: x.itemId, qty: x.sentQty, remark: '' }));
+      if (fBrId && tBrId && trfItems.length) {
+        K.api.enqueueCloudOp('rpc_transfer_dispatch', {
+          p_from_branch_id: fBrId, p_to_branch_id: tBrId,
+          p_driver_name: entryForm.driver || '', p_plate_no: entryForm.plate || '',
+          p_note: entryForm.note || '', p_items: trfItems
+        }, null, `TRF: ${trNo}`);
+      }
       K.logAudit('TRANSFER_OUT', trNo, `${fromBr} ➔ ${toBr}`);
       transferBasket = [];
       resetEntryHeader(fromBr);
@@ -2024,9 +2050,13 @@
           openBal: sysBal, inQty: diff > 0 ? diff : 0, outQty: diff < 0 ? Math.abs(diff) : 0, endBal: counted,
           party: K.curUser().name, ref: K.t('sAudit'), date: today
         });
-        K.api.enqueueCloudOp('rpc_commit_tally_audit', {
-          p_branch: br, p_item_id: it.id, p_sys_bal: sysBal, p_counted: counted, p_date: today
-        }, null, `AUDIT: ${it.name}`);
+        const audBrId = K.getBranchIdByName(br);
+        if (audBrId && K.isUuid(it.id)) {
+          K.api.enqueueCloudOp('rpc_submit_adjustment', {
+            p_branch_id: audBrId, p_item_id: it.id, p_counted_qty: counted,
+            p_reason: K.t('sAudit'), p_tally_proof: { strokes: ctx.strokes.length, date: today }
+          }, null, `AUDIT: ${it.name}`);
+        }
         K.logAudit('AUDIT_APPROVED', it.name, `${br}: ${sysBal} ➔ ${counted}`);
         K.ui?.toast(K.t('savedOk'), 'ok');
       } else {

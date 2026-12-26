@@ -7,7 +7,7 @@
   'use strict';
 
   const CONFIG = {
-    VERSION: 'v50',
+    VERSION: 'v51',
     SUPABASE_URL: 'https://dawnjbtjcpkxowxwucqm.supabase.co',
     SUPABASE_ANON_KEY: 'sb_publishable_Fm6k5BTjEScJbz-4p4SwJA_TGK8uPV6',
     NOTIFY_FUNCTION: 'kora-notify',
@@ -789,9 +789,26 @@
   global.addEventListener('beforeunload', () => { if (saveDirty) flushSaveState(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden && saveDirty) flushSaveState(); });
 
+  // Cloud UUID & Entity Lookup Helpers (Guarantees 100% UUID-safe RPC payloads)
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  function isUuid(v) { return UUID_RE.test(String(v || '').trim()); }
+  function getBranchIdByName(name) {
+    const b = (state.branches || []).find((x) => x.name === name) || state.branches?.[0];
+    return b && isUuid(b.id) ? b.id : null;
+  }
+  function getBankIdByName(name) {
+    const b = (state.banks || []).find((x) => x.name === name);
+    return b && isUuid(b.id) ? b.id : null;
+  }
+  function getCloudOrgId() {
+    const sessOrgId = getSession()?.organization?.id || state.org?.id || '';
+    return isUuid(sessOrgId) ? sessOrgId : null;
+  }
+
   // Safe Cloud Bootstrap Adapter (snake_case Supabase rows -> local camelCase schema)
   function mapCloudBootstrapToState(boot) {
     if (!boot || !boot.success) return false;
+    if (boot.organization?.id) state.org.id = boot.organization.id;
     const brNameById = {};
     if (Array.isArray(boot.branches) && boot.branches.length) {
       state.branches = boot.branches.map((b) => {
@@ -1900,7 +1917,7 @@
     get state() { return state; },
     set state(v) { state = v; invalidateCaches(); },
     createDefaultState, loadState, saveState, flushSaveState, invalidateCaches, mapCloudBootstrapToState, recordRuntimeError,
-    ico, t, L, formatError, esc, escJs, sameId, uuid,
+    ico, t, L, formatError, esc, escJs, sameId, uuid, isUuid, getBranchIdByName, getBankIdByName, getCloudOrgId,
     round2, round4, fmtNum, fmtMoney, fmtDateDisplay,
     todayEatIso, nowEatTime, getWeekStartEat, toEthiopianDateStr,
     docNumInt, formatSmartDim, onSmartDimInput, compareItemsSmart, parseLtzInfo,

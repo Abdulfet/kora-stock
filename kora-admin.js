@@ -701,7 +701,9 @@
     const makeVoid = e.status !== 'void';
     K.ui?.verifyPin(!makeVoid, () => {
       e.status = makeVoid ? 'void' : 'valid';
-      K.api.enqueueCloudOp('rpc_toggle_expense_void', { p_expense_id: e.id, p_void: makeVoid }, null, `${makeVoid ? 'VOID' : 'RESTORE'} ${e.title}`);
+      if (K.isUuid(e.id)) {
+        K.api.enqueueCloudOp('rpc_toggle_expense_void', { p_expense_id: e.id, p_void: makeVoid }, null, `${makeVoid ? 'VOID' : 'RESTORE'} ${e.title}`);
+      }
       K.logAudit(makeVoid ? 'VOID_EXPENSE' : 'RESTORE_EXPENSE', e.title, K.fmtMoney(e.amount));
       K.saveState(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
     });
@@ -734,7 +736,11 @@
     if (branch && K.isDateLocked(branch, today)) { K.ui?.toast(K.t('errPeriodLocked'), 'err'); return; }
     const expRec = { id: 'ex_' + K.uuid(), title, amount, bank, branch, status: 'valid', date: today, createdTs: Date.now() };
     K.state.expensesLedger.push(expRec);
-    K.api.enqueueCloudOp('rpc_post_expense', { p_id: expRec.id, p_title: title, p_amount: amount, p_bank: bank, p_branch: branch, p_date: today }, null, `${K.t('mExpenses')}: ${title}`);
+    K.api.enqueueCloudOp('rpc_post_expense', {
+      p_title: title, p_amount: amount,
+      p_bank_id: K.getBankIdByName(bank), p_branch_id: K.getBranchIdByName(branch),
+      p_idempotency_key: expRec.id
+    }, null, `${K.t('mExpenses')}: ${title}`);
     K.logAudit('EXPENSE_ADD', title, `${K.fmtMoney(amount)} (${bank})`);
     K.saveState(); K.ui?.closeModal(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
   }

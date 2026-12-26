@@ -385,10 +385,18 @@
     const lockBr = K.state.branchScope !== 'all' ? K.state.branchScope : (K.state.branches[0]?.name || '');
     if (lockBr && K.isDateLocked(lockBr, today)) { K.ui?.toast(K.t('errPeriodLocked'), 'err'); return; }
     const docNo = K.nextDocSeq('BTF');
+    const btId = 'bt_' + K.uuid();
     K.state.bankTransfers.unshift({
-      id: 'bt_' + K.uuid(), docNo, fromBank, toBank, amount, note,
+      id: btId, docNo, fromBank, toBank, amount, note,
       status: 'valid', date: K.todayEatIso(), createdTs: Date.now(), by: K.curUser().name
     });
+    const fromBankId = K.getBankIdByName(fromBank);
+    const toBankId = K.getBankIdByName(toBank);
+    if (fromBankId && toBankId) {
+      K.api.enqueueCloudOp('rpc_post_bank_transfer', {
+        p_from_bank_id: fromBankId, p_to_bank_id: toBankId, p_amount: amount, p_note: note, p_idempotency_key: btId
+      }, null, `BTF: ${docNo}`);
+    }
     K.logAudit('BANK_TRANSFER', docNo, `${fromBank} ➔ ${toBank}: ${K.fmtMoney(amount)}`);
     K.saveState(); K.ui?.closeModal(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
@@ -1317,10 +1325,27 @@
         });
       }
 
-      K.api.enqueueCloudOp('rpc_post_sale', {
-        p_inv_no: invNo, p_branch: firstBr, p_customer: custName,
-        p_total: tot.grand, p_lines: saleDraft.lines, p_payments: saleDraft.payments, p_date: today
-      }, 'sale_posted', `${K.t('sSales')}: ${invNo}`);
+      const cloudItems = saleDraft.lines.map((l) => ({
+        item_id: K.isUuid(l.itemId) ? l.itemId : null,
+        branch_id: K.getBranchIdByName(l.branch || firstBr),
+        qty: Number(l.qty || 0),
+        unit_factor: Math.max(0.0001, Number(l.unitFactor || 1)),
+        unit_label: l.unitLabel || '',
+        unit_price: Number(l.price || 0),
+        remark: l.remark || ''
+      })).filter((x) => x.item_id && x.branch_id && x.qty > 0);
+      const cloudPays = saleDraft.payments.map((p) => {
+        const isCr = isCreditMethod(p.method);
+        return { bank_id: isCr ? null : K.getBankIdByName(p.method), is_credit: isCr, amount: K.round2(p.amount) };
+      });
+      if (cloudItems.length) {
+        K.api.enqueueCloudOp('rpc_post_sale_v2', {
+          p_doc_no: invNo, p_customer: custName, p_is_direct: Boolean(saleDraft.direct),
+          p_needs_dispatch: Boolean(saleDraft.needsDispatch), p_dropoff: (saleDraft.dropoff || '').trim(),
+          p_items: cloudItems, p_payments: cloudPays, p_due_date: saleDraft.dueDate || null,
+          p_idempotency_key: `sale:${invNo}:${nowTs}`
+        }, 'sale_posted', `${K.t('sSales')}: ${invNo}`);
+      }
       K.logAudit('SALE_POSTED', invNo, `${custName} · ${K.fmtMoney(tot.grand)}`);
       K.saveState();
       K.ui?.closeModal();
@@ -1737,10 +1762,25 @@
         });
       }
 
-      K.api.enqueueCloudOp('rpc_post_purchase', {
-        p_pur_no: purNo, p_branch: purDraft.branch, p_supplier: supName,
-        p_total: tot.grand, p_lines: purDraft.lines, p_payments: purDraft.payments, p_date: today
-      }, null, `${K.t('sPurchases')}: ${purNo}`);
+      const purBranchId = K.getBranchIdByName(purDraft.branch);
+      const purCloudItems = purDraft.lines.map((l) => ({
+        item_id: K.isUuid(l.itemId) ? l.itemId : null,
+        qty: K.round4(Number(l.qty || 0) * Math.max(0.0001, Number(l.unitFactor || 1))),
+        unit_cost: K.round2(Number(l.unitCost || 0) / Math.max(0.0001, Number(l.unitFactor || 1))),
+        sell_price: K.round2(Number(l.sellPrice || 0) / Math.max(0.0001, Number(l.unitFactor || 1)))
+      })).filter((x) => x.item_id && x.qty > 0);
+      const purCloudPays = purDraft.payments.map((p) => {
+        const isCr = isCreditMethod(p.method);
+        return { bank_id: isCr ? null : K.getBankIdByName(p.method), is_credit: isCr, amount: K.round2(p.amount) };
+      });
+      if (purBranchId && purCloudItems.length) {
+        K.api.enqueueCloudOp('rpc_post_purchase', {
+          p_doc_no: purNo, p_supplier: supName, p_branch_id: purBranchId,
+          p_freight: Number(purDraft.freight || 0), p_labor: Number(purDraft.labor || 0),
+          p_items: purCloudItems, p_payments: purCloudPays, p_due_date: purDraft.dueDate || null,
+          p_idempotency_key: `pur:${purNo}:${nowTs}`
+        }, null, `${K.t('sPurchases')}: ${purNo}`);
+      }
       K.logAudit('PURCHASE_POSTED', purNo, `${supName} · ${K.fmtMoney(tot.grand)}`);
       K.saveState(); K.ui?.closeModal(); purDraft = null; K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
     });
@@ -1818,7 +1858,9 @@
         if (tx.docNo === purNo) tx.status = makeVoid ? 'void' : 'valid';
       });
 
-      K.api.enqueueCloudOp('rpc_toggle_purchase_void', { p_pur_no: purNo, p_void: makeVoid }, null, `${makeVoid ? 'VOID' : 'RESTORE'} ${purNo}`);
+      if (K.isUuid(lines[0]?.cloudDocId)) {
+        K.api.enqueueCloudOp('rpc_toggle_document_void', { p_document_id: lines[0].cloudDocId, p_void: makeVoid }, null, `${makeVoid ? 'VOID' : 'RESTORE'} ${purNo}`);
+      }
       K.logAudit(makeVoid ? 'VOID_PURCHASE' : 'RESTORE_PURCHASE', purNo, lines[0].supplier);
       K.saveState(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
     });
@@ -2070,9 +2112,13 @@
       K.logAudit('CREDIT_COLLECT', c.docNo, `${c.party} · ${K.fmtMoney(amt)}`);
     }
 
-    K.api.enqueueCloudOp('rpc_credit_action', {
-      p_doc_no: c.docNo, p_action: action, p_amount: amt, p_bank: bank, p_ft: ft, p_date: today
-    }, null, `${action.toUpperCase()}: ${c.docNo}`);
+    if (K.isUuid(c.id)) {
+      K.api.enqueueCloudOp('rpc_credit_action', {
+        p_credit_id: c.id, p_action: String(action || '').toUpperCase(),
+        p_amount: amt, p_bank_id: K.getBankIdByName(action === 'pay' ? (c.approvedBank || bank) : bank),
+        p_ft_ref: ft || ''
+      }, null, `${action.toUpperCase()}: ${c.docNo}`);
+    }
     K.saveState(); K.ui?.closeModal(); K.ui?.renderAll(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
 

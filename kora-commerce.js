@@ -275,8 +275,8 @@
     }, {
       aggregateType: 'stock_reservation',
       aggregateId: rec.id,
-      cloudRpc: 'rpc_reserve_stock_atomic',
-      cloudParams: { p_idempotency_key: key, p_item_id: it.id, p_qty: qty, p_ttl_minutes: ttlMinutes },
+      cloudRpc: (K.getBranchIdByName(targetBr) && K.isUuid(it.id)) ? 'rpc_reserve_stock_atomic' : null,
+      cloudParams: { p_idempotency_key: key, p_branch_id: K.getBranchIdByName(targetBr), p_item_id: it.id, p_qty: qty, p_ttl_minutes: ttlMinutes },
       label: `HOLD: ${it.name} (${qty})`
     });
 
@@ -293,7 +293,7 @@
     K.events?.emit('STOCK_RELEASED', { reservationId: rec.id, itemId: rec.itemId, branch: rec.branch, qty: rec.reservedBaseQty }, {
       aggregateType: 'stock_reservation',
       aggregateId: rec.id,
-      cloudRpc: 'rpc_release_stock_reservation',
+      cloudRpc: K.isUuid(rec.id) ? 'rpc_release_stock_reservation' : null,
       cloudParams: { p_reservation_id: rec.id },
       label: `RELEASE: ${rec.itemName}`
     });
@@ -360,12 +360,13 @@
     }, {
       aggregateType: 'mkt_listing',
       aggregateId: listing.id,
-      cloudRpc: 'rpc_publish_listing',
+      cloudRpc: K.isUuid(it.id) ? 'rpc_publish_listing' : null,
       cloudParams: {
         p_item_id: it.id, p_title_am: payload.titleAm, p_title_en: payload.titleEn,
         p_category: payload.category, p_base_uom: payload.baseUom, p_moq: payload.moq,
         p_currency: 'ETB', p_base_price_minor: Math.round(price * 100),
         p_visibility: payload.visibility, p_incoterm: payload.incoterm, p_lead_time_hrs: payload.leadTimeHrs,
+        p_specs: payload.specs || {}, p_location: payload.location || '',
         p_tiers: cleanTiers.map((t) => ({ min_qty: t.minQty, unit_price_minor: Math.round(t.unitPrice * 100) }))
       },
       label: `PUBLISH: ${it.name}`
@@ -912,10 +913,29 @@
       parentOrder.subOrderIds.push(sub.id);
       subOrders.push(sub);
 
+      const ckBrId = K.getBranchIdByName(br);
+      const ckOrgId = K.getCloudOrgId();
+      const ckLines = lines.filter((l) => K.isUuid(l.itemId)).map((l) => ({
+        listing_id: K.isUuid(l.listingId) ? l.listingId : null,
+        item_id: l.itemId, title: l.title, qty: l.qty, uom: l.unit || 'PCS',
+        unit_price_minor: Math.round(Number(l.unitPriceEtb || 0) * 100)
+      }));
       K.events?.emit('ORDER_CONFIRMED', {
         parentOrderId: parentOrder.id, subOrderId: sub.id, subOrderNo: subNo,
         sellerName, grandTotalEtb: subGrand, paymentMode: mode
-      }, { aggregateType: 'mkt_sub_order', aggregateId: sub.id, label: `ORDER: ${subNo}` });
+      }, {
+        aggregateType: 'mkt_sub_order', aggregateId: sub.id,
+        cloudRpc: (ckBrId && ckOrgId && ckLines.length) ? 'rpc_checkout_confirm' : null,
+        cloudParams: {
+          p_idempotency_key: `${idem}:${idx}`, p_order_no: subNo, p_branch_id: ckBrId,
+          p_seller_org_id: ckOrgId, p_payment_mode: mode, p_currency: activeCur,
+          p_fx_rate: fxSnapshot, p_freight_minor: Math.round(subFreight * 100),
+          p_tax_minor: Math.round(subTax * 100),
+          p_shipping_json: { buyer: buyerDisplay, address: parentOrder.deliveryAddress },
+          p_lines: ckLines
+        },
+        label: `ORDER: ${subNo}`
+      });
     });
 
     parents.unshift(parentOrder);
@@ -1023,7 +1043,7 @@
       subOrderId: sub.id, subOrderNo: sub.subOrderNo, from: prevState, to: nextState, stateVersion: sub.stateVersion
     }, {
       aggregateType: 'mkt_sub_order', aggregateId: sub.id,
-      cloudRpc: 'rpc_transition_sub_order',
+      cloudRpc: K.isUuid(sub.id) ? 'rpc_transition_sub_order' : null,
       cloudParams: { p_sub_order_id: sub.id, p_expected_version: sub.stateVersion - 1, p_next_state: nextState, p_carrier_id: carrierId, p_note: note || null },
       label: `${sub.subOrderNo} ➔ ${nextState}`
     });

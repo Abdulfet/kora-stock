@@ -101,7 +101,7 @@
         subOrderId, amountMinor: minor, currency, gateway, paymentRef
       }, {
         aggregateType: 'fin_escrow', aggregateId: String(subOrderId),
-        cloudRpc: 'rpc_payment_webhook_confirm',
+        cloudRpc: K.isUuid(subOrderId) ? 'rpc_payment_webhook_confirm' : null,
         cloudParams: { p_idempotency_key: idem, p_sub_order_id: subOrderId, p_amount_minor: minor, p_gateway_ref: paymentRef || gateway },
         label: `ESCROW: ${subOrderId}`
       });

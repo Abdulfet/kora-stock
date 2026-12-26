@@ -290,7 +290,7 @@
       reviewId: rev.id, listingId: lst.id, rating: rVal, verifiedPurchase: verified
     }, {
       aggregateType: 'mkt_review', aggregateId: rev.id,
-      cloudRpc: 'rpc_submit_verified_review',
+      cloudRpc: K.isUuid(lst.id) ? 'rpc_submit_verified_review' : null,
       cloudParams: { p_listing_id: lst.id, p_rating: rVal, p_comment: rev.comment, p_buyer_name: rev.buyerName },
       label: `REVIEW: ${lst.title}`
     });

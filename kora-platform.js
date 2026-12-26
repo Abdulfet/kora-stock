@@ -241,7 +241,7 @@
       buyerRefundEtb: refund, sellerReleaseEtb: sellerAmt, carrierReleaseEtb: carrierAmt
     }, {
       aggregateType: 'mkt_dispute', aggregateId: disp.id,
-      cloudRpc: 'rpc_resolve_dispute_split',
+      cloudRpc: K.isUuid(disp.id) ? 'rpc_resolve_dispute_split' : null,
       cloudParams: {
         p_dispute_id: disp.id,
         p_buyer_refund_minor: K.escrow ? K.escrow.toMinor(refund) : Math.round(refund * 100),

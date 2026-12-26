@@ -475,7 +475,7 @@
     ensureBids().forEach((b) => { if (K.sameId(b.loadId, load.id) && b.status === 'OPEN') b.status = 'REJECTED'; });
     assignCarrierInternal(load, car, load.targetRateEtb, 'INSTANT');
 
-    K.api?.enqueueCloudOp?.('rpc_instant_book_load', {
+    if (K.isUuid(load.id) && K.isUuid(car.id)) K.api?.enqueueCloudOp?.('rpc_instant_book_load', {
       p_load_id: load.id, p_carrier_id: car.id, p_expected_version: load.stateVersion - 1
     }, null, `BOOK: ${load.loadNo}`);
     return { ok: true, load };
@@ -531,7 +531,7 @@
     });
 
     assignCarrierInternal(load, car, bid.bidAmountEtb, 'BIDDING');
-    K.api?.enqueueCloudOp?.('rpc_accept_freight_bid', { p_bid_id: bid.id }, null, `ACCEPT BID: ${load.loadNo}`);
+    if (K.isUuid(bid.id)) K.api?.enqueueCloudOp?.('rpc_accept_freight_bid', { p_bid_id: bid.id }, null, `ACCEPT BID: ${load.loadNo}`);
     return { ok: true, load, bid };
   }
 
@@ -682,7 +682,7 @@
         dropoffName: load.dropoffName, pickupName: load.pickupName
       }, {
         aggregateType: 'frt_load', aggregateId: load.id,
-        cloudRpc: 'rpc_record_geofence_event',
+        cloudRpc: K.isUuid(load.id) ? 'rpc_record_geofence_event' : null,
         cloudParams: {
           p_idempotency_key: geoRec.idempotencyKey, p_load_id: load.id,
           p_zone_type: triggered.zone, p_event_type: triggered.event,
@@ -854,7 +854,7 @@
       epodId: epod.id, loadId: load.id, subOrderId: load.subOrderId, proofMethods, hasShortage, geofenceFlagged, geoDistanceM
     }, {
       aggregateType: 'frt_epod', aggregateId: epod.id,
-      cloudRpc: 'rpc_submit_epod_offline',
+      cloudRpc: K.isUuid(load.id) ? 'rpc_submit_epod_offline' : null,
       cloudParams: {
         p_idempotency_key: idem, p_load_id: load.id, p_otp_hash: computedHash,
         p_receiver_name: epod.receiverName, p_has_shortage: hasShortage,
