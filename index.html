@@ -661,6 +661,9 @@
   <script src="./kora-freight.js"></script>
   <script src="./kora-freight-driver.js"></script>
   <script src="./kora-platform.js"></script>
+  <script src="./kora-doc-engine.js"></script>
+  <script src="./kora-message-templates.js"></script>
+  <script src="./kora-comm-hub.js"></script>
 
   <script>
   (function () {
@@ -1494,6 +1497,7 @@
         window.KoraCommercePdp?.isPdpOpen?.() ||
         window.KoraCommercePdp?.isFilterOpen?.() ||
         window.KoraFreight?.isFilterOpen?.() ||
+        window.KoraComm?.isOpen?.() ||
         window.KoraFreight?.isDetailOpen?.() ||
         KoraGrid?.isOpen() ||
         K.state.activeMainTab === 'tally' ||
@@ -1507,6 +1511,7 @@
       if (document.getElementById('pickerModal')?.classList.contains('open')) { closePicker(); if (hasAnyOverlay()) ensureBackGuard(); return; }
       if (document.getElementById('mainModal')?.classList.contains('open')) { closeModal(); if (hasAnyOverlay()) ensureBackGuard(); return; }
       if (document.getElementById('drawer')?.classList.contains('open')) { closeDrawer(); if (hasAnyOverlay()) ensureBackGuard(); return; }
+      if (window.KoraComm?.isOpen?.()) { window.KoraComm.closeShareSheet(); if (hasAnyOverlay()) ensureBackGuard(); return; }
       if (window.KoraFreight?.isDetailOpen?.()) { window.KoraFreight.closeLoadDetailSheet(); if (hasAnyOverlay()) ensureBackGuard(); return; }
       if (window.KoraFreight?.isFilterOpen?.()) { window.KoraFreight.closeFilterSheet(); if (hasAnyOverlay()) ensureBackGuard(); return; }
       if (window.KoraCommercePdp?.isFilterOpen?.()) { window.KoraCommercePdp.closeFilterSheet(); if (hasAnyOverlay()) ensureBackGuard(); return; }
@@ -1526,6 +1531,7 @@
         if (topModal?.id === 'pickerModal') { closePicker(); return; }
         if (topModal?.id === 'mainModal') { closeModal(); return; }
         if (document.getElementById('drawer')?.classList.contains('open')) { closeDrawer(); return; }
+        if (window.KoraComm?.isOpen?.()) { window.KoraComm.closeShareSheet(); return; }
         if (window.KoraFreight?.isDetailOpen?.()) { window.KoraFreight.closeLoadDetailSheet(); return; }
         if (window.KoraFreight?.isFilterOpen?.()) { window.KoraFreight.closeFilterSheet(); return; }
         if (window.KoraCommercePdp?.isFilterOpen?.()) { window.KoraCommercePdp.closeFilterSheet(); return; }

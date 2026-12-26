@@ -890,6 +890,7 @@
     if (!html) return;
     K.ui?.openModal(`${K.L('ደረሰኝ', 'Receipt')} · ${invNo}`, html, `
       <button type="button" class="btn muted" onclick="Kora.ui.closeModal()">${K.esc(K.t('close'))}</button>
+      <button type="button" class="btn soft-primary" onclick="Kora.ui.closeModal();KoraComm?.openSaleShare?.('${K.escJs(invNo)}')">${K.ico('share', 'ic-xs')}<span>${K.esc(K.L('አጋራ / ላክ', 'Share / Export'))}</span></button>
       <button type="button" class="btn teal" onclick="KoraTrade.printSaleReceipt('${K.escJs(invNo)}')">${K.ico('printer', 'ic-xs')}<span>${K.esc(K.t('print'))}</span></button>`);
   }
 
@@ -2123,6 +2124,7 @@
   }
 
   function remindCreditParty(id) {
+    if (global.KoraComm?.openCreditShare) { global.KoraComm.openCreditShare(id); return; }
     const c = (K.state.creditLedger || []).find((x) => K.sameId(x.id, id));
     if (!c) return;
     const rem = K.round2(Math.max(0, c.total - c.paid));

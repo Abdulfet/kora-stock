@@ -2272,7 +2272,10 @@
                 <span>${K.esc(g.driver || '-')} / ${K.esc(g.plate || '-')} · ${K.esc(K.fmtDateDisplay(g.date))}</span>
                 ${showCode && g.status === 'ISSUED' ? `<span class="pill primary mono">${K.esc(K.L('ኮድ', 'PIN'))}: ${K.esc(g.passCode)}</span>` : ''}
               </div>
-              ${g.status === 'ISSUED' ? `<button type="button" class="btn emerald sm" onclick="KoraOps.openVerifyGatePassModal('${K.escJs(g.id)}')">${K.esc(K.L('መውጫ አረጋግጥ', 'Verify Exit'))}</button>` : ''}
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                ${g.status === 'ISSUED' ? `<button type="button" class="btn emerald sm" style="flex:1;" onclick="KoraOps.openVerifyGatePassModal('${K.escJs(g.id)}')">${K.esc(K.L('መውጫ አረጋግጥ', 'Verify Exit'))}</button>` : ''}
+                <button type="button" class="btn muted sm" onclick="KoraComm?.openGatePassShare?.('${K.escJs(g.id)}')">${K.ico('share', 'ic-xs')}<span>${K.esc(K.L('አጋራ', 'Share'))}</span></button>
+              </div>
             </div>`).join('') || `<div style="grid-column:1/-1;">${global.KoraUX ? global.KoraUX.emptyHtml(K.t('noData'), K.L('ጭነት ሲወጣ የመውጫ ፈቃድ እዚህ ይታያል', 'Issued gate passes will appear here'), `<button type="button" class="btn soft-teal sm" onclick="KoraOps.openQrScanner()">${K.ico('qr', 'ic-xs')}<span>${K.esc(K.L('QR ስካን', 'Scan QR'))}</span></button>`) : K.esc(K.t('noData'))}</div>`}
         </div>`;
       return;

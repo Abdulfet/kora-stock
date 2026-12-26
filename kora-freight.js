@@ -1699,6 +1699,7 @@
             ${(l.status === 'ASSIGNED' || l.status === 'LOADING') ? `<button type="button" class="kf-ghost-btn" onclick="KoraFreight.closeLoadDetailSheet();KoraFreight.sendLoadToTally('${safeId}')">${K.ico('tally', 'ic-xs')}<span>${K.esc(K.t('sendToTally'))}</span></button>` : ''}
             ${['ASSIGNED', 'LOADING', 'IN_TRANSIT', 'ARRIVED'].includes(l.status) ? `<button type="button" class="kf-ghost-btn" onclick="KoraFreight.closeLoadDetailSheet();KoraDriver.openLoadInCockpit('${safeId}')">${K.ico('truck', 'ic-xs')}<span>${K.esc(K.L('የሹፌር ገጽ', 'Driver Mode'))}</span></button>` : ''}
             <button type="button" class="kf-ghost-btn" onclick="KoraFreight.printWaybill('${safeId}')">${K.ico('printer', 'ic-xs')}<span>Waybill / BOL</span></button>
+            <button type="button" class="kf-ghost-btn" onclick="KoraFreight.closeLoadDetailSheet();KoraComm?.openFreightShare?.('${safeId}')">${K.ico('share', 'ic-xs')}<span>${K.esc(K.L('አጋራ / ላክ', 'Share / Export'))}</span></button>
             <button type="button" class="kf-ghost-btn" onclick="KoraFreight.closeLoadDetailSheet();KoraFreight.openSettlementModal('${safeId}')">${K.ico('form', 'ic-xs')}<span>${K.esc(K.L('የሂሳብ መግለጫ', 'Settlement'))}</span></button>
             ${l.status === 'IN_TRANSIT' ? `<button type="button" class="kf-ghost-btn" style="color:var(--rose);grid-column:1/-1;" onclick="KoraFreight.closeLoadDetailSheet();KoraFreight.relayBreakdownUI('${safeId}')">${K.ico('alert', 'ic-xs')}<span>${K.esc(K.L('ብልሽት / Relay ጭነት', 'Breakdown Relay'))}</span></button>` : ''}
           </div>
