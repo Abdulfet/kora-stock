@@ -1893,7 +1893,7 @@ test('v56 Proactive Intelligence & Smart Retention: Predictive Restock, Credit H
   const it1 = K.state.inventory.find((x) => x.id === 'it_1');
   it1.branchStock = { [br]: 40 };
   K.state.warehouseLedger = [
-    { id: 'wl_burn_1', type: 'OUT', status: 'valid', branch: br, itemId: 'it_1', outQty: 70, date: '2026-12-25' }
+    { id: 'wl_burn_1', type: 'OUT', status: 'valid', branch: br, itemId: 'it_1', outQty: 100, date: '2026-12-25' }
   ];
   K.invalidateCaches();
   const restocks = I.computePredictiveRestock(dayMs);
