@@ -92,7 +92,7 @@ test('Bank transfer accounting preserves net cash and updates individual account
 });
 
 test('All JS modules pass Node syntax compilation check & sw.js matches v51 manifest', () => {
-  const jsFiles = ['kora-core.js', 'kora-events.js', 'kora-grid.js', 'kora-trade.js', 'kora-ops.js', 'kora-admin.js', 'kora-escrow.js', 'kora-commerce.js', 'kora-commerce-pdp.js', 'kora-freight.js', 'kora-freight-driver.js', 'kora-platform.js', 'kora-design-system.js', 'sw.js'];
+  const jsFiles = ['kora-core.js', 'kora-events.js', 'kora-grid.js', 'kora-trade.js', 'kora-ops.js', 'kora-admin.js', 'kora-escrow.js', 'kora-media-affiliate.js', 'kora-commerce.js', 'kora-commerce-pdp.js', 'kora-freight.js', 'kora-freight-driver.js', 'kora-platform.js', 'kora-design-system.js', 'sw.js'];
   for (const fn of jsFiles) {
     const src = fs.readFileSync(fn, 'utf8');
     assert.doesNotThrow(() => new vm.Script(src, { filename: fn }), `Syntax error in ${fn}`);
@@ -1429,8 +1429,8 @@ test('v51 Marketplace Consumer & B2B UI/UX Architecture: 2-Row Header, Filter Sh
   assert.ok(pdpSrc.includes('km-tab') && pdpSrc.includes('km-role-toggle'), 'Row 2 must include underline tabs & Sell/Manage role toggle');
   assert.ok(pdpSrc.includes('openFilterSheet()') && pdpSrc.includes('koraFilterSheetOverlay'), 'Categories/Price/Sort must live inside Slide-up Filter Bottom Sheet');
 
-  // 2. Visual-First Cards: 4:3 media, category placeholder SVG, subtle status tag, 2-action footer (Buy + RFQ)
-  assert.ok(pdpSrc.includes('aspect-ratio: 4 / 3'), 'Cards must use 4:3 visual media frame');
+  // 2. High-Density 2-Column 1:1 Cards, category placeholder SVG, subtle status & commission badges, Quick-Add + Quick-Share
+  assert.ok(pdpSrc.includes('grid-template-columns: repeat(2, minmax(0, 1fr))') && pdpSrc.includes('aspect-ratio: 1 / 1'), 'Cards must use high-density 2-column 1:1 visual media grid');
   assert.ok(pdpSrc.includes('function buildCategoryPlaceholderSvg('), 'Cards must generate category-aware SVG placeholder illustrations');
   assert.ok(pdpSrc.includes('km-status-tag') && pdpSrc.includes('km-bulk-inline') && pdpSrc.includes('km-escrow-line'), 'Card hierarchy must include status tag, inline bulk tier & Escrow shield');
   assert.ok(pdpSrc.includes('km-btn-primary') && pdpSrc.includes('km-btn-ghost'), 'Card actions must use 1 Primary CTA + 1 Ghost action');
@@ -1511,4 +1511,102 @@ test('v51 Dispatch Uber Freight UI/UX Architecture: 2-Row Header, Filter Sheet, 
   const ld = F.createFreightLoad({ pickupName: 'Main WH', dropoffName: 'Adama', weightKg: 5000, vehicleReq: 'FSR', bookingMode: 'INSTANT' }).load;
   const cardHtml = F.buildLoadCardHtml(ld, []);
   assert.ok(cardHtml.includes('kf-rail') && cardHtml.includes('FSR · 5T') && cardHtml.includes('Main WH') && cardHtml.includes('Adama'), 'Load card must display Route Rail, FSR · 5T badge & stops');
+});
+
+test('v52 High-Density 2-Col Market, Zero Sticky Bleed, 5-Photo Pipeline & Affiliate/Broker Escrow Engine', () => {
+  const htmlSrc = fs.readFileSync('./index.html', 'utf8');
+  const pdpSrc = fs.readFileSync('./kora-commerce-pdp.js', 'utf8');
+  const commSrc = fs.readFileSync('./kora-commerce.js', 'utf8');
+  const mediaSrc = fs.readFileSync('./kora-media-affiliate.js', 'utf8');
+  const sql52 = fs.readFileSync('./supabase/migrations/20261226_v52_media_and_broker_engine.sql', 'utf8');
+
+  // 1. Sticky Header Bleed Fix + Duplicate Search Icon Removal
+  assert.ok(htmlSrc.includes('.shell.market-mode .viewport { padding: 0'), 'Market mode must eliminate sticky header gap bleed');
+  assert.ok(htmlSrc.includes("if (btn) btn.style.display = 'none';"), 'Duplicate topbar search icon must be hidden on Market tab');
+  assert.ok(pdpSrc.includes('setViewMode(') && pdpSrc.includes('km-comm-tag') && pdpSrc.includes('quickAddToCart('), 'Market must include Grid/List toggle, commission badge & Quick-Add');
+  assert.ok(pdpSrc.includes('renderEarnHubBody') && pdpSrc.includes('priv-blur'), 'Broker Hub must display earnings with Privacy Blur support');
+  assert.ok(commSrc.includes('pubPhotoGrid') && commSrc.includes('capture="environment"') && commSrc.includes('pubAllowBrk'), 'Publish modal must include 5-photo Camera/Gallery uploader & Allow Brokers toggle');
+  assert.ok(mediaSrc.includes('compressProductPhoto') && mediaSrc.includes('1080') && mediaSrc.includes('openShareKit'), 'Media/Affiliate service must include 1080px compression & One-Tap Share Kit');
+
+  // 2. SQL Migration v52 Contract (Storage bucket, RLS, Max 5 images, Anti-fraud self-referral block)
+  assert.ok(sql52.includes("'product-media'") && sql52.includes('2097152'), 'product-media bucket with 2MB limit required');
+  assert.ok(sql52.includes('chk_commission_no_self_referral') && sql52.includes('fn_guard_commission_antifraud'), 'DB-level anti-fraud self-referral protection required');
+  assert.ok(sql52.includes('fn_auto_void_commission_on_cancel') && sql52.includes('BROKER_PAYABLE'), 'Auto-void on cancel & BROKER_PAYABLE double-entry account required');
+
+  // 3. End-to-End Runtime Broker Attribution, Anti-Fraud Self-Referral Block, Settlement Release & Cancel Void
+  const store = new Map();
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder, URLSearchParams,
+    location: { origin: 'https://abdulfet.github.io', pathname: '/kora-stock/', search: '' },
+    navigator: { onLine: true, vibrate: () => {} },
+    localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+    document: {
+      hidden: false, head: { appendChild: () => {} }, body: { appendChild: () => {} },
+      createElement: () => ({ id: '', textContent: '', setAttribute: () => {}, classList: { add: () => {}, remove: () => {} } }),
+      documentElement: { attrs: { 'data-theme': 'dark' }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } },
+      addEventListener: () => {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox; sandbox.globalThis = sandbox;
+  for (const fn of ['kora-core.js', 'kora-events.js', 'kora-escrow.js', 'kora-media-affiliate.js', 'kora-commerce.js', 'kora-commerce-pdp.js']) {
+    vm.runInNewContext(fs.readFileSync('./' + fn, 'utf8'), sandbox, { filename: fn });
+  }
+
+  const K = sandbox.Kora;
+  const C = sandbox.KoraCommerce;
+  const A = sandbox.KoraAffiliate;
+
+  // Publish item with 5% broker commission
+  const pub = C.publishItemListing({
+    itemId: 'it_1', titleAm: 'አንግል ብረት 40×40', basePrice: 2000, moq: 1,
+    allowBrokers: true, commissionType: 'PERCENT', commissionValue: 5
+  });
+  assert.equal(pub.ok, true);
+  assert.equal(pub.listing.allowBrokers, true);
+  assert.equal(pub.listing.commissionValue, 5);
+
+  // Broker (u_sales) generates 1-tap referral link
+  K.state.activeUserId = 'u_sales';
+  const linkRes = A.getOrCreateLocalShareLink(pub.listing.id);
+  assert.equal(linkRes.ok, true);
+  assert.ok(linkRes.shareUrl.includes('?ref=BRK-'));
+
+  // Anti-fraud: Same broker buying via their own link MUST be blocked!
+  A.captureReferralFromUrl(`?ref=${linkRes.refCode}`);
+  const selfCk = C.checkoutItems([{ id: pub.listing.id, itemId: 'it_1', title: pub.listing.title, seller: pub.listing.seller, qty: 2, unit: 'Pcs', appliedPriceEtb: 2000 }], { paymentMode: 'ESCROW', idempotencyKey: 'ck_self_fraud' });
+  assert.equal(selfCk.ok, true);
+  assert.equal(A.getWalletSnapshot().profile.pendingEtb, 0, 'Self-referral must earn 0 pending commission');
+
+  // Different buyer (u_owner) buys 2 units @ 2000 = 4000 ETB -> 5% = 200 ETB PENDING!
+  K.state.activeUserId = 'u_owner';
+  const legitCk = C.checkoutItems([{ id: pub.listing.id, itemId: 'it_1', title: pub.listing.title, seller: pub.listing.seller, qty: 2, unit: 'Pcs', appliedPriceEtb: 2000 }], { paymentMode: 'ESCROW', idempotencyKey: 'ck_legit_brk' });
+  const sub = legitCk.subOrders[0];
+  K.state.activeUserId = 'u_sales';
+  assert.equal(A.getWalletSnapshot().profile.pendingEtb, 200, 'Legit referral must record 200 ETB pending commission');
+
+  // Deliver & Settle -> 200 ETB moves from Pending -> Available & Lifetime!
+  K.state.activeUserId = 'u_owner';
+  C.transitionSubOrder(sub.id, 'ASSIGNED', { expectedVersion: sub.stateVersion });
+  C.transitionSubOrder(sub.id, 'IN_TRANSIT', { expectedVersion: sub.stateVersion });
+  C.transitionSubOrder(sub.id, 'EPOD_VERIFIED', { expectedVersion: sub.stateVersion });
+  C.transitionSubOrder(sub.id, 'SETTLED', { expectedVersion: sub.stateVersion });
+  K.state.activeUserId = 'u_sales';
+  const wAfter = A.getWalletSnapshot().profile;
+  assert.equal(wAfter.pendingEtb, 0);
+  assert.equal(wAfter.availableEtb, 200);
+  assert.equal(wAfter.lifetimeEtb, 200);
+
+  // Cancelled order auto-voids pending commission
+  K.state.activeUserId = 'u_owner';
+  const cancelCk = C.checkoutItems([{ id: pub.listing.id, itemId: 'it_1', title: pub.listing.title, seller: pub.listing.seller, qty: 1, unit: 'Pcs', appliedPriceEtb: 2000 }], { paymentMode: 'ESCROW', idempotencyKey: 'ck_cancel_brk' });
+  const sub2 = cancelCk.subOrders[0];
+  K.state.activeUserId = 'u_sales';
+  assert.equal(A.getWalletSnapshot().profile.pendingEtb, 100);
+  K.state.activeUserId = 'u_owner';
+  C.transitionSubOrder(sub2.id, 'CANCELLED', { expectedVersion: sub2.stateVersion, note: 'Buyer changed mind' });
+  K.state.activeUserId = 'u_sales';
+  assert.equal(A.getWalletSnapshot().profile.pendingEtb, 0, 'Cancelled order must auto-void pending commission');
 });
