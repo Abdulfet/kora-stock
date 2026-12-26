@@ -1466,9 +1466,11 @@
       if (!load) return;
       K.ui?.printHtml?.(buildSettlementHtml(load), `Settlement_${load.loadNo}`);
     },
+    ensureCarriers,
     openCarriersModal
   };
 
+  ensureCarriers();
   K.freight = KoraFreight;
   global.KoraFreight = KoraFreight;
 })(window);

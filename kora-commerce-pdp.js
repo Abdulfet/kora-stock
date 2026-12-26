@@ -108,6 +108,7 @@
     if (Math.abs(la - lb) > maxDist) return maxDist + 1;
     if (la === 0) return lb;
     if (lb === 0) return la;
+    let prev2 = new Array(lb + 1).fill(0);
     let prev = new Array(lb + 1);
     let curr = new Array(lb + 1);
     for (let j = 0; j <= lb; j++) prev[j] = j;
@@ -116,13 +117,17 @@
       let rowMin = i;
       const ca = a.charCodeAt(i - 1);
       for (let j = 1; j <= lb; j++) {
-        const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
-        const val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+        const cb = b.charCodeAt(j - 1);
+        const cost = ca === cb ? 0 : 1;
+        let val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+        if (i > 1 && j > 1 && ca === b.charCodeAt(j - 2) && a.charCodeAt(i - 2) === cb) {
+          val = Math.min(val, prev2[j - 2] + 1);
+        }
         curr[j] = val;
         if (val < rowMin) rowMin = val;
       }
       if (rowMin > maxDist) return maxDist + 1;
-      const tmp = prev; prev = curr; curr = tmp;
+      const tmp = prev2; prev2 = prev; prev = curr; curr = tmp;
     }
     return prev[lb];
   }
@@ -328,7 +333,7 @@
       const trust = getSellerTrustProfile(a.seller);
       const reviews = getReviewSummary(a.id);
       const specTokens = specs.map((r) => r.value).join(' ');
-      return { ...a, stockStatus, specs, locations, trust, reviews, _searchText: `${a.title} ${a.category} ${a.seller} ${locations.join(' ')} ${specTokens}` };
+      return { ...a, stockStatus, specs, locations, trust, reviews, _searchText: `${a.title} ${a.titleAm || ''} ${a.titleEn || ''} ${a.category} ${a.seller} ${locations.join(' ')} ${specTokens}` };
     });
   }
 

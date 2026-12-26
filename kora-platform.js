@@ -297,6 +297,7 @@
     }).sort((a, b) => b.reliabilityScore - a.reliabilityScore);
 
     // Carrier Scorecards (Market/3PL Carriers + Own Fleet)
+    K.freight?.ensureCarriers?.();
     const carriersList = (K.state.frtCarriers || []).map((c) => ({
       id: c.id, name: c.driverName, plate: c.plateNo, type: c.carrierType, kycVerified: Boolean(c.kycVerified), baseRating: Number(c.ratingAvg || 5)
     }));
@@ -330,6 +331,7 @@
 
   function toggleCarrierKyc(carrierId) {
     if (!K.isOwner() && !K.hasPerm('approve')) return { ok: false, error: 'FORBIDDEN' };
+    K.freight?.ensureCarriers?.();
     const car = (K.state.frtCarriers || []).find((c) => K.sameId(c.id, carrierId));
     if (!car) return { ok: false, error: 'CARRIER_NOT_FOUND' };
     car.kycVerified = !car.kycVerified;
