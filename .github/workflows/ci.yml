@@ -16,7 +16,7 @@ jobs:
           node-version: '20'
       - name: Syntax check all JavaScript modules
         run: |
-          for f in kora-core.js kora-events.js kora-grid.js kora-trade.js kora-ops.js kora-admin.js kora-escrow.js kora-media-affiliate.js kora-commerce.js kora-commerce-pdp.js kora-freight.js kora-freight-driver.js kora-platform.js kora-design-system.js sw.js; do
+          for f in kora-core.js kora-events.js kora-grid.js kora-trade.js kora-ops.js kora-admin.js kora-escrow.js kora-media-affiliate.js kora-commerce.js kora-commerce-pdp.js kora-freight.js kora-freight-driver.js kora-platform.js kora-doc-engine.js kora-message-templates.js kora-comm-hub.js kora-design-system.js sw.js; do
             node --check "$f"
           done
       - name: Run KoraStock v51 Unit & Contract Tests
