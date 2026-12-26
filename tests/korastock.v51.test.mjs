@@ -1265,8 +1265,7 @@ test('v51 Release Candidate Audit Hardening: Anti-Fraud OTP Masking, Zero QR Bac
   const pdpSrc = fs.readFileSync('./kora-commerce-pdp.js', 'utf8');
   const platSrc = fs.readFileSync('./kora-platform.js', 'utf8');
   assert.ok(!frSrc.includes('fillQrDemo'), 'fillQrDemo backdoor must be permanently removed');
-  assert.ok(!frSrc.includes('geoLat: load.dropLat,
-      geoLng: load.dropLng'), 'Hardcoded dropLat GPS spoofing must be removed');
+  assert.ok(!frSrc.includes('geoLat: load.dropLat, geoLng: load.dropLng'), 'Hardcoded dropLat GPS spoofing must be removed');
   assert.ok(frSrc.includes('captureRealGps') && frSrc.includes('scanEpodQrCamera'), 'Real GPS & Camera QR must be active');
   assert.ok(frSrc.includes('withBusy(') && cmSrc.includes('withBusy(') && pdpSrc.includes('withBusy('), 'Double-submit withBusy lock required across Commerce & Freight');
   assert.ok(!platSrc.includes("toast(r.error, 'err')"), 'Raw error codes must not leak in Platform Hub toasts');
