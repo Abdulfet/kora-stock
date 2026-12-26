@@ -1468,16 +1468,16 @@ test('v51 Dispatch Uber Freight UI/UX Architecture: 2-Row Header, Filter Sheet, 
   const drvSrc = fs.readFileSync('./kora-freight-driver.js', 'utf8');
   const htmlSrc = fs.readFileSync('./index.html', 'utf8');
 
-  // 1. 2-Row Header (Dispatch + Branch + Shipper|Driver Segmented Pill + Filter Funnel, Underline Tabs)
-  assert.ok(frSrc.includes('kf-row1') && frSrc.includes('kf-row2'), 'Dispatch must use strict 2-row header architecture');
-  assert.ok(frSrc.includes('kf-mode-seg') && frSrc.includes('kf-funnel-btn'), 'Row 1 must include Shipper|Driver segmented pill & filter funnel');
+  // 1. Floating Map Controls (Shipper|Driver Segmented Pill + Filter Funnel) & Slide-up Filter Sheet
+  assert.ok(frSrc.includes('kf-float-top') && frSrc.includes('kf-tabs'), 'Dispatch must use floating map header + clean bottom sheet tabs');
+  assert.ok(frSrc.includes('kf-mode-seg') && frSrc.includes('kf-funnel-btn'), 'Floating bar must include Shipper|Driver segmented pill & filter funnel');
   assert.ok(frSrc.includes('koraFreightFilterOverlay') && frSrc.includes('openFilterSheet()'), 'Status & Truck filters must live inside Slide-up Filter Sheet');
   assert.ok(htmlSrc.includes("main === 'dispatch' && K.state.cfg.modFreightBoard !== false"), 'index.html must hide duplicate #subTabsBar on Dispatch Hub');
 
   // 2. Zero Duplicate + Post Load CTA & Uber Freight Route Rail Card Anatomy
   assert.ok(frSrc.includes('showEmptyEstimator') && frSrc.includes('showSingleFab'), 'Empty State & FAB must be mutually exclusive (zero duplicate Post Load CTAs)');
   assert.ok(frSrc.includes('kf-rail') && frSrc.includes('kf-dot-pick') && frSrc.includes('kf-dashed-line') && frSrc.includes('kf-pin-drop'), 'Load cards must use vertical visual route rail');
-  assert.ok(frSrc.includes('kf-minimap') && frSrc.includes('openPostLoadFromEmpty()'), 'Actionable empty state must include interactive mini-map & route estimator');
+  assert.ok(frSrc.includes('kfUnifiedMap') && frSrc.includes('openPostLoadFromEmpty()'), 'Dispatch must use real unified live map & route estimator');
 
   // 3. Anti-Template Polish: Zero neon glow & high-contrast surface hierarchy
   assert.ok(frSrc.includes('#0b0e14') && frSrc.includes('#131822') && frSrc.includes('#1b2230'), 'Dark surface hierarchy (#0b0e14 / #131822 / #1b2230) required');
@@ -1507,7 +1507,7 @@ test('v51 Dispatch Uber Freight UI/UX Architecture: 2-Row Header, Filter Sheet, 
   assert.equal(F.formatDuration(310), '5h 10m');
   assert.equal(F.formatDuration(45), '45m');
   const emptyHtml = F.buildMapFirstEmptyStateHtml();
-  assert.ok(emptyHtml.includes('kf-minimap') && emptyHtml.includes('openPostLoadFromEmpty()'), 'Empty state must render mini-map estimator');
+  assert.ok(emptyHtml.includes('kf-est-panel') && emptyHtml.includes('openPostLoadFromEmpty()') && !emptyHtml.includes('viewBox="0 0 420 170"'), 'Empty state must render real fare estimator with zero fake SVG grid');
   const ld = F.createFreightLoad({ pickupName: 'Main WH', dropoffName: 'Adama', weightKg: 5000, vehicleReq: 'FSR', bookingMode: 'INSTANT' }).load;
   const cardHtml = F.buildLoadCardHtml(ld, []);
   assert.ok(cardHtml.includes('kf-rail') && cardHtml.includes('FSR · 5T') && cardHtml.includes('Main WH') && cardHtml.includes('Adama'), 'Load card must display Route Rail, FSR · 5T badge & stops');
@@ -1947,4 +1947,57 @@ test('v56 Proactive Intelligence & Smart Retention: Predictive Restock, Credit H
   K.state.privacyBlur = true;
   const cardHtml = I.renderSmartInsightsCardHtml();
   assert.ok(cardHtml.includes('Smart Insights') && cardHtml.includes('priv-blur') && cardHtml.includes('ki-card'));
+});
+
+test('v57 Uber-Style Map-First Interactive Dispatch Workspace: 3 Clean Tabs, Zero Duplicate Header, 3-State Draggable Sheet, Real OSRM Routing & Auto-Synced Map Theme', () => {
+  const frSrc = fs.readFileSync('./kora-freight.js', 'utf8');
+  const htmlSrc = fs.readFileSync('./index.html', 'utf8');
+
+  // 1. Eliminate Redundant "ካርታ" Tab & Duplicate Header Row
+  assert.ok(!frSrc.includes("{ k: 'map', lbl: K.L('ካርታ'"), 'Redundant "ካርታ" tab must be removed completely');
+  assert.ok(!frSrc.includes('kf-br-sel'), 'Duplicate branch dropdown row below Topbar must be removed');
+  assert.ok(htmlSrc.includes('.shell.dispatch-mode .viewport'), 'index.html must support edge-to-edge dispatch-mode viewport');
+
+  // 2. Real Live Map (Zero Fake SVG Grid, Zero Desktop +/- Zoom, 3 Circular Floating Glass Controls, Auto Theme Sync)
+  assert.ok(frSrc.includes('id="kfUnifiedMap"') && frSrc.includes('zoomControl: false'), 'Unified Leaflet map must disable desktop +/- zoom buttons');
+  assert.ok(frSrc.includes('toggleMapSatellite()') && frSrc.includes('recenterMapGps()') && frSrc.includes('toggleFullMap()'), 'Map must expose 3 circular floating controls (Layers, GPS, Expand)');
+  assert.ok(frSrc.includes('dark_all') && frSrc.includes('rastertiles/voyager') && frSrc.includes('MutationObserver'), 'Map tiles must auto-sync with Light/Dark/System theme');
+
+  // 3. 3-State Draggable Bottom Sheet (peek / half / expanded) + Dynamic fitBounds paddingBottomRight
+  assert.ok(frSrc.includes('data-snap="peek"') && frSrc.includes('data-snap="half"') && frSrc.includes('data-snap="expanded"'), '3-state bottom sheet snap CSS required');
+  assert.ok(frSrc.includes('paddingBottomRight:') && frSrc.includes('getSheetBottomPaddingPx()'), 'Dynamic fitBounds paddingBottomRight required so pins never clip behind sheet');
+  assert.ok(frSrc.includes('bindBottomSheetDrag') && frSrc.includes('pointerdown'), 'Touch/pointer drag controller required on bottom sheet');
+
+  // 4. Real OSRM Routing, Tap-to-Pin, Zero Manual Distance Typing by Default & Non-Repetitive Copy
+  assert.ok(frSrc.includes('router.project-osrm.org/route/v1/driving/') && frSrc.includes('startTapToPin('), 'OSRM road routing & Tap-to-Pin required');
+  assert.ok(frSrc.includes('toggleManualKmEdit()') && frSrc.includes('ፈጣን የዋጋ ግምት'), 'Manual km must be hidden behind Edit toggle with clean Quick Fare Estimate heading');
+
+  // 5. Runtime Theme Tile Sync & Non-Repetitive Copy Check
+  const store = new Map();
+  let curTheme = 'dark';
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder, navigator: { onLine: true, vibrate: () => {} },
+    localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+    document: {
+      hidden: false, head: { appendChild: () => {} }, body: { appendChild: () => {} },
+      createElement: () => ({ id: '', textContent: '', setAttribute: () => {}, classList: { add: () => {}, remove: () => {} } }),
+      documentElement: { getAttribute(k) { return k === 'data-theme' ? curTheme : null; }, setAttribute(k, v) { if (k === 'data-theme') curTheme = v; } },
+      addEventListener: () => {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox; sandbox.globalThis = sandbox;
+  for (const fn of ['kora-core.js', 'kora-events.js', 'kora-escrow.js', 'kora-commerce.js', 'kora-freight.js', 'kora-freight-matcher.js']) {
+    vm.runInNewContext(fs.readFileSync('./' + fn, 'utf8'), sandbox, { filename: fn });
+  }
+  const F = sandbox.KoraFreight;
+  assert.ok(F.getTileUrlForCurrentTheme().includes('dark_all'), 'Dark mode must select Dark Matter map tiles');
+  curTheme = 'light';
+  assert.ok(F.getTileUrlForCurrentTheme().includes('voyager'), 'Light mode must select clean Light Voyager map tiles');
+  const adama = F.resolvePlaceCoords('አዳማ', false);
+  assert.equal(adama.lat, 8.54);
+  const estHtml = F.buildMapFirstEmptyStateHtml();
+  assert.ok(estHtml.includes('ፈጣን የዋጋ ግምት') && estHtml.includes('ጭነት አውጣ ·') && !estHtml.includes('መንገድ አስላ እና ጭነት አውጣ'), 'Estimator must use clean non-repetitive heading & fare CTA');
 });
