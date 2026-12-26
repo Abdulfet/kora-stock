@@ -7,7 +7,7 @@
   'use strict';
 
   const CONFIG = {
-    VERSION: 'v43',
+    VERSION: 'v47',
     SUPABASE_URL: 'https://dawnjbtjcpkxowxwucqm.supabase.co',
     SUPABASE_ANON_KEY: 'sb_publishable_Fm6k5BTjEScJbz-4p4SwJA_TGK8uPV6',
     NOTIFY_FUNCTION: 'kora-notify',
@@ -116,12 +116,12 @@
       sOverview: 'ማጠቃለያ', sFinReport: 'ሂሳብ', sStockReport: 'ክምችት', sAnalytics: 'ትንተና',
       sSales: 'ሽያጭ', sPurchases: 'ግዢ', sCredit: 'ዱቤ', sShifts: 'ፈረቃ',
       sEntry: 'መመዝገቢያ', sTally: 'ቆጠራ', sStock: 'መዝገብ', sMap: 'ካርታ', sAlerts: 'ማስጠንቀቂያ',
-      sMarketAll: 'ሁሉም', sMarketAds: 'ማስታወቂያዎች', sMarketCatalog: 'ክምችት', sMarketCart: 'ቅርጫት',
+      sMarketAll: 'ሁሉም', sMarketAds: 'ማስታወቂያዎች', sMarketCatalog: 'ክምችት', sMarketRfqs: 'ድርድር (RFQ)', sMarketOrders: 'ትዕዛዞች', sMarketCart: 'ቅርጫት',
       sTickets: 'ቲኬቶች', sFreeCount: 'ነጻ ቆጠራ', sAudit: 'ኦዲት', sHistory: 'ታሪክ',
-      sGatePass: 'መውጫ ፈቃድ', sOrders: 'ትዕዛዞች', sLiveMap: 'ቀጥታ ካርታ', sFleet: 'ተሽከርካሪ',
+      sGatePass: 'መውጫ ፈቃድ', sLoadBoard: 'የጭነት ገበያ', sOrders: 'ትዕዛዞች', sLiveMap: 'ቀጥታ ካርታ', sFleet: 'ተሽከርካሪ',
       mItems: 'ዕቃዎች', mBranches: 'ቅርንጫፎች', mBanks: 'ባንኮች እና ካዝና', mSuppliers: 'አቅራቢዎች',
       mCustomers: 'ደንበኞች', mExpenses: 'ወጪዎች', mMarket: 'ገበያ', mUsers: 'ሰራተኞች',
-      mChannels: 'መልዕክቶች', mApprovals: 'ማጽደቂያዎች', mErp: 'ቁጥጥር እና ኦዲት', mNextGen: 'ዘመናዊ መሣሪያዎች',
+      mChannels: 'መልዕክቶች', mApprovals: 'ማጽደቂያዎች', mPlatform: 'የፕላትፎርም ማዕከል', mErp: 'ቁጥጥር እና ኦዲት', mNextGen: 'ዘመናዊ መሣሪያዎች',
       mFormCfg: 'የቅጽ ቅንብር', mBackup: 'ባክአፕ', mSettings: 'ቅንብሮች', mPin: 'ፒን ቀይር',
       mLightMode: 'የቀን ብርሃን ገጽታ', mLang: 'ቋንቋ',
       logout: 'ውጣ', installApp: 'አፑን ጫን', switchRole: 'ተጠቃሚ ቀይር',
@@ -186,12 +186,12 @@
       sOverview: 'Overview', sFinReport: 'Finance', sStockReport: 'Stock', sAnalytics: 'Analytics',
       sSales: 'Sales', sPurchases: 'Purchases', sCredit: 'Credit', sShifts: 'Shifts',
       sEntry: 'Fast Entry', sTally: 'Tally', sStock: 'Ledger', sMap: 'Rack Map', sAlerts: 'Alerts',
-      sMarketAll: 'All', sMarketAds: 'Posted Ads', sMarketCatalog: 'Catalog', sMarketCart: 'Cart',
+      sMarketAll: 'All', sMarketAds: 'Posted Ads', sMarketCatalog: 'Catalog', sMarketRfqs: 'RFQ', sMarketOrders: 'Orders', sMarketCart: 'Cart',
       sTickets: 'Tickets', sFreeCount: 'Free Count', sAudit: 'Audit', sHistory: 'History',
-      sGatePass: 'Gate Pass', sOrders: 'Orders', sLiveMap: 'Live Map', sFleet: 'Fleet',
+      sGatePass: 'Gate Pass', sLoadBoard: 'Load Board', sOrders: 'Orders', sLiveMap: 'Live Map', sFleet: 'Fleet',
       mItems: 'Catalog', mBranches: 'Branches', mBanks: 'Banks & Cash', mSuppliers: 'Suppliers',
       mCustomers: 'Customers', mExpenses: 'Expenses', mMarket: 'Market', mUsers: 'Team',
-      mChannels: 'Channels', mApprovals: 'Approvals', mErp: 'ERP Control', mNextGen: 'Next-Gen Tools',
+      mChannels: 'Channels', mApprovals: 'Approvals', mPlatform: 'Platform Hub', mErp: 'ERP Control', mNextGen: 'Next-Gen Tools',
       mFormCfg: 'Form Settings', mBackup: 'Backup', mSettings: 'Settings', mPin: 'Change PIN',
       mLightMode: 'Light Mode', mLang: 'Language',
       logout: 'Sign Out', installApp: 'Install App', switchRole: 'Switch User',
@@ -558,8 +558,8 @@
       },
       cfg: {
         calendar: 'ET',
-        vat: false, expiry: true, crossDock: true, counter: true, modMarket: true,
-        modDispatch: true, modTransfer: true, modGatePass: true, modShift: true, modSupplierForm: true,
+        vat: false, expiry: true, crossDock: true, counter: true, modMarket: true, modCommercePro: true, platformCommissionPct: 2.5,
+        modDispatch: true, modFreightBoard: true, modPlatformPro: true, modTransfer: true, modGatePass: true, modShift: true, modSupplierForm: true,
         modMetal: false, autoDimSym: false, showPadField: true, showDriverField: true, showKgField: false, showNoteField: true
       },
       customForms: { sales: [], warehouse: [], purchase: [], customer: [], dispatch: [] },
@@ -635,6 +635,24 @@
       fleet: [
         { id: 'fl_1', driver: 'አበበ ከበደ', phone: '0911200001', type: 'FSR', plate: 'AA 3-64120', capacity: '70 ኩንታል', online: true, lat: 8.952, lng: 38.768 }
       ],
+      displayCurrency: 'ETB',
+      fxRates: { ETB: 1, USD: 128, EUR: 138, KES: 0.99, AED: 34.85 },
+      mktListings: [],
+      mktRfqs: [],
+      mktParentOrders: [],
+      mktSubOrders: [],
+      activePortal: 'AUTO',
+      finLedgerAccounts: [],
+      finLedgerEntries: [],
+      finPayoutBatches: [],
+      mktDisputes: [],
+      frtCarriers: [],
+      frtLoads: [],
+      frtBids: [],
+      frtTelemetry: [],
+      frtEpodRecords: [],
+      stockReservations: [],
+      outboxEvents: [],
       marketAds: [],
       marketCart: [],
       channels: [
@@ -668,7 +686,7 @@
       hr: { schedules: [], leaves: [], advances: [], payrolls: [] },
       runtimeErrors: [],
       _rev: 0,
-      docCounters: { INV: 1001, QTN: 100, PUR: 2001, DSP: 500, GP: 100, TRF: 100, ADJ: 100, CRD: 301, BTF: 100 }
+      docCounters: { INV: 1001, QTN: 100, PUR: 2001, DSP: 500, GP: 100, TRF: 100, ADJ: 100, CRD: 301, BTF: 100, ORD: 1000, RFQ: 100, LD: 1000, PAY: 100, DSP_CASE: 100 }
     };
   }
 
@@ -687,6 +705,7 @@
       ...def,
       ...p,
       org: { ...def.org, ...(p.org || {}) },
+      fxRates: { ...def.fxRates, ...(p.fxRates || {}) },
       activeSubTab: { ...def.activeSubTab, ...(p.activeSubTab || {}) },
       cfg: { ...def.cfg, ...(p.cfg || {}) },
       customForms: { ...def.customForms, ...(p.customForms || {}) },
@@ -716,7 +735,7 @@
     ['branches', 'racks', 'banks', 'users', 'suppliers', 'customers', 'inventory', 'warehouseLedger',
      'salesLedger', 'purchasesLedger', 'creditLedger', 'cashLedger', 'bankTransfers', 'quotations', 'expensesLedger', 'pendingApprovals',
      'pendingFinanceDeliveries', 'branchTransfers', 'gatePasses', 'shifts', 'dispatchOrders', 'fleet',
-     'marketAds', 'marketCart', 'channels', 'auditLogs', 'ftRefs', 'padVoids', 'damagedStock', 'handovers',
+     'mktListings', 'mktRfqs', 'mktParentOrders', 'mktSubOrders', 'finLedgerAccounts', 'finLedgerEntries', 'finPayoutBatches', 'mktDisputes', 'frtCarriers', 'frtLoads', 'frtBids', 'frtTelemetry', 'frtEpodRecords', 'stockReservations', 'outboxEvents', 'marketAds', 'marketCart', 'channels', 'auditLogs', 'ftRefs', 'padVoids', 'damagedStock', 'handovers',
      'commissions', 'geoLogs', 'gridViews', 'runtimeErrors'].forEach((k) => {
       if (!Array.isArray(merged[k])) merged[k] = def[k];
     });
@@ -918,6 +937,7 @@
       if (k === 'banks' || k === 'expenses') return hasPerm('banks');
       if (k === 'branches' || k === 'channels') return isOwner() || hasPerm('banks');
       if (k === 'approvals') return isOwner() || hasPerm('approve');
+      if (k === 'platform') return state.cfg.modPlatformPro !== false && (isOwner() || hasPerm('banks') || hasPerm('approve'));
       if (k === 'suppliers') return hasPerm('sellPrice') || hasPerm('costPrice') || hasPerm('banks');
       if (k === 'customers') return hasPerm('sellPrice') || hasPerm('banks');
       if (k === 'market') return state.cfg.modMarket !== false && (hasPerm('sellPrice') || hasPerm('banks'));
@@ -1083,10 +1103,16 @@
     return round4(Object.values(item.branchStock).reduce((a, b) => a + Number(b || 0), 0));
   }
 
-  // O(S) Single-Pass Reserved Stock Index (Memoized by stateVersion + salesLedger length)
+  // O(S + R) Single-Pass Reserved Stock Index (Sales Pending Loads + Active Marketplace Holds)
   function getReservedQtyMap() {
     const sl = state.salesLedger || [];
-    const cacheKey = `${stateVersion}:${sl.length}`;
+    const rl = state.stockReservations || [];
+    const now = Date.now();
+    let activeResCnt = 0;
+    for (let i = 0; i < rl.length; i++) {
+      if (rl[i] && rl[i].status === 'ACTIVE' && Number(rl[i].expiresAt || 0) > now) activeResCnt++;
+    }
+    const cacheKey = `${stateVersion}:${sl.length}:${rl.length}:${activeResCnt}`;
     if (reservedCache.key === cacheKey && reservedCache.all) {
       return reservedCache;
     }
@@ -1103,6 +1129,18 @@
       if (s.branch) {
         const bk = `${s.branch}|${idKey}`;
         byBranch[bk] = (byBranch[bk] || 0) + rem;
+      }
+    }
+    for (let i = 0; i < rl.length; i++) {
+      const r = rl[i];
+      if (!r || r.status !== 'ACTIVE' || Number(r.expiresAt || 0) <= now) continue;
+      const qty = Math.max(0, Number(r.reservedBaseQty || 0));
+      if (qty <= 0) continue;
+      const idKey = String(r.itemId);
+      all[idKey] = (all[idKey] || 0) + qty;
+      if (r.branch) {
+        const bk = `${r.branch}|${idKey}`;
+        byBranch[bk] = (byBranch[bk] || 0) + qty;
       }
     }
     reservedCache = { key: cacheKey, all, byBranch };

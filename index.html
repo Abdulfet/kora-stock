@@ -555,7 +555,7 @@
           <div id="drawerUserName" style="font-size:12.5px;font-weight:900;"></div>
           <div id="drawerUserRole" class="muted-sm" style="color:var(--teal);"></div>
         </div>
-        <span class="pill mono">v43</span>
+        <span class="pill mono">v47</span>
       </div>
       <button type="button" id="btnLogout" class="btn danger sm" onclick="Kora.ui.doLogout()"></button>
     </div>
@@ -646,10 +646,15 @@
 
   <!-- Clean Unified Modules (Strict Load Order) -->
   <script src="./kora-core.js"></script>
+  <script src="./kora-events.js"></script>
   <script src="./kora-grid.js"></script>
   <script src="./kora-trade.js"></script>
   <script src="./kora-ops.js"></script>
   <script src="./kora-admin.js"></script>
+  <script src="./kora-escrow.js"></script>
+  <script src="./kora-commerce.js"></script>
+  <script src="./kora-freight.js"></script>
+  <script src="./kora-platform.js"></script>
 
   <script>
   (function () {
@@ -1120,7 +1125,7 @@
           items: K.t('mItems'), branches: K.t('mBranches'), racks: K.t('rackMap'), banks: K.t('mBanks'),
           suppliers: K.t('mSuppliers'), customers: K.t('mCustomers'), expenses: K.t('mExpenses'),
           market: K.t('mMarket'), users: K.t('mUsers'), channels: K.t('mChannels'), approvals: K.t('mApprovals'),
-          erp: K.t('mErp'), nextgen: K.t('mNextGen'), backup: K.t('mBackup'), settings: K.t('mSettings')
+          platform: K.t('mPlatform'), erp: K.t('mErp'), nextgen: K.t('mNextGen'), backup: K.t('mBackup'), settings: K.t('mSettings')
         };
         return titles[key] || key;
       }
@@ -1232,6 +1237,7 @@
       const items = [
         // 1. Daily Operations (Highest Priority)
         { k: 'approvals', ico: 'check', lbl: K.t('mApprovals'), show: K.isOwner() || K.hasPerm('approve'), badge: pendCnt },
+        { k: 'platform', ico: 'globe', lbl: K.t('mPlatform'), show: K.state.cfg.modPlatformPro !== false && (K.isOwner() || K.hasPerm('banks') || K.hasPerm('approve')), badge: window.KoraPlatform?.getHubBadgeCount?.() || 0 },
         { k: 'expenses', ico: 'expense', lbl: K.t('mExpenses'), show: K.hasPerm('banks') },
         { k: 'erp', ico: 'shield', lbl: K.t('mErp'), show: true },
         { k: 'tally', ico: 'tally', lbl: K.t('tTally'), show: K.state.cfg.counter !== false, badge: tallyBadge, fn: "Kora.ui.closeDrawer();Kora.ui.openTallyFromWarehouse()" },
@@ -1268,7 +1274,7 @@
       const n = KoraTrade?.collectNotifications() || { loads: [], inbound: [], transfers: [], finPend: [], payables: [], gatePasses: [] };
       const whBadge = n.loads.length + n.inbound.length + n.transfers.length;
       const trBadge = n.finPend.length + n.payables.length;
-      const dispBadge = (K.state.dispatchOrders || []).filter((o) => o.status !== 'delivered').length + n.gatePasses.length;
+      const dispBadge = (K.state.dispatchOrders || []).filter((o) => o.status !== 'delivered').length + n.gatePasses.length + (window.KoraFreight?.getOpenBoardCount?.() || 0);
 
       const marketBadge = KoraAdmin?.getMarketCartCount?.() || 0;
       const tabs = [
@@ -1323,6 +1329,8 @@
           { k: 'all', lbl: K.t('sMarketAll'), show: true },
           { k: 'ads', lbl: K.t('sMarketAds'), show: true },
           { k: 'catalog', lbl: K.t('sMarketCatalog'), show: true },
+          { k: 'rfqs', lbl: K.t('sMarketRfqs'), show: K.state.cfg.modCommercePro !== false, badge: window.KoraCommerce?.getOpenRfqCount?.() || 0 },
+          { k: 'orders', lbl: K.t('sMarketOrders'), show: K.state.cfg.modCommercePro !== false, badge: window.KoraCommerce?.getActiveOrderCount?.() || 0 },
           { k: 'cart', lbl: K.t('sMarketCart'), show: true, badge: KoraAdmin?.getMarketCartCount?.() || 0 }
         ],
         tally: [
@@ -1332,6 +1340,7 @@
           { k: 'history', lbl: K.t('sHistory'), show: true }
         ],
         dispatch: [
+          { k: 'board', lbl: K.t('sLoadBoard'), show: K.state.cfg.modFreightBoard !== false, badge: window.KoraFreight?.getOpenBoardCount?.() || 0 },
           { k: 'gatepass', lbl: K.t('sGatePass'), show: K.state.cfg.modGatePass !== false },
           { k: 'orders', lbl: K.t('sOrders'), show: true },
           { k: 'map', lbl: K.t('sLiveMap'), show: true },
@@ -1376,9 +1385,9 @@
       if (main === 'dashboard') KoraTrade.renderDashboard(sub, root);
       else if (main === 'trade') KoraTrade.renderTrade(sub, root);
       else if (main === 'warehouse') KoraOps.renderWarehouse(sub, root);
-      else if (main === 'market') KoraAdmin.renderMarket(sub, root);
+      else if (main === 'market') (K.state.cfg.modCommercePro !== false && window.KoraCommerce ? KoraCommerce.renderMarket(sub, root) : KoraAdmin.renderMarket(sub, root));
       else if (main === 'tally') KoraOps.renderTally(sub, root);
-      else if (main === 'dispatch') KoraOps.renderDispatch(sub, root);
+      else if (main === 'dispatch') (sub === 'board' && K.state.cfg.modFreightBoard !== false && window.KoraFreight ? KoraFreight.renderLoadBoard(root) : KoraOps.renderDispatch(sub, root));
       else if (main.startsWith('setup:')) KoraAdmin.renderSetupPage(main.slice(6), root);
       if (routeChanged && root && main !== 'tally') {
         root.classList.remove('ks-anim');
@@ -1645,7 +1654,7 @@
           if (!nw) return;
           nw.addEventListener('statechange', () => {
             if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-              document.getElementById('swUpdateTxt').textContent = K.L('አዲስ እትም (v43) ዝግጁ ነው', 'New version (v43) ready');
+              document.getElementById('swUpdateTxt').textContent = K.L('አዲስ እትም (v47) ዝግጁ ነው', 'New version (v47) ready');
               document.getElementById('swUpdateBar').classList.add('show');
             }
           });

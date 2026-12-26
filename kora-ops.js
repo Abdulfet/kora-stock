@@ -2067,6 +2067,17 @@
       return;
     }
 
+    if ((tk.linkedLoadId || tk.linkedSubOrderId) && K.freight?.onTallyCommitted) {
+      const fr = K.freight.onTallyCommitted(tk, countedLines);
+      if (fr && fr.ok) {
+        K.state.tally.tickets = K.state.tally.tickets.filter((x) => !K.sameId(x.id, tk.id));
+        sanitizeTickets();
+        K.saveState(); K.ui?.renderAll?.();
+        K.ui?.toast(`${fr.load.loadNo} ➔ IN_TRANSIT (GP: ${fr.gatePass.passNo})`, 'ok');
+        return;
+      }
+    }
+
     executeWarehouseMove(tk.dir, { docNo: tk.docNo, party: tk.party || '-', ref: K.t('sTickets') }, tk.branch || getEntryBranch(), countedLines, () => {
       K.state.tally.tickets = K.state.tally.tickets.filter((x) => !K.sameId(x.id, tk.id));
       sanitizeTickets();

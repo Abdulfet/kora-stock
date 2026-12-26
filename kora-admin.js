@@ -155,6 +155,7 @@
     if (page === 'users') { renderUsersPage(root, q, priv); return; }
     if (page === 'channels') { renderChannelsPage(root, q); return; }
     if (page === 'approvals') { renderApprovalsPage(root); return; }
+    if (page === 'platform' && window.KoraPlatform) { KoraPlatform.renderPlatformHub(root); return; }
     if (page === 'market') { renderMarketPage(root, q); return; }
     if (page === 'erp') { renderErpPage(root, q); return; }
     if (page === 'nextgen') { renderNextGenPage(root, q); return; }
@@ -192,8 +193,9 @@
               ${K.hasPerm('sellPrice') ? `<span class="${priv}">${K.esc(K.t('unitPrice'))}: <b class="mono">${K.esc(K.fmtMoney(i.sellPrice))}</b></span>` : '<span></span>'}
               ${K.hasPerm('costPrice') ? `<span class="${priv}">${K.esc(K.t('costPrice'))}: <b class="mono">${K.fmtNum(i.landedCost)}</b></span>` : ''}
             </div>
-            <div style="display:flex;gap:5px;">
+            <div style="display:flex;gap:5px;flex-wrap:wrap;">
               <button type="button" class="btn muted sm" onclick="KoraAdmin.openItemModal('${K.escJs(i.id)}')">${K.ico('edit', 'ic-xs')}<span>${K.esc(K.t('edit'))}</span></button>
+              ${(K.state.cfg.modCommercePro !== false && (K.hasPerm('sellPrice') || K.hasPerm('banks'))) ? `<button type="button" class="btn soft-teal sm" onclick="KoraCommerce.openPublishModal('${K.escJs(i.id)}')">${K.ico('market', 'ic-xs')}<span>${K.esc(K.L('አሳትም', 'Publish'))}</span></button>` : ''}
               ${K.isOwner() ? `<button type="button" class="btn danger sm" onclick="KoraAdmin.delItem('${K.escJs(i.id)}')">${K.ico('trash', 'ic-xs')}</button>` : ''}
             </div>
           </div>`).join('') || `<div style="grid-column:1/-1;">${global.KoraUX ? global.KoraUX.emptyHtml(K.t('noData')) : K.esc(K.t('noData'))}</div>`}
@@ -1873,7 +1875,10 @@
       ['crossDock', K.L('ቀጥታ አቅርቦት', 'Direct Delivery')],
       ['counter', K.L('የቆጠራ ሞጁል (በመጋዘን ውስጥ)', 'Tally Counter Module (in Warehouse)')],
       ['modMarket', K.L('የገበያ ሞጁል (ታብ)', 'Market Module (Tab)')],
+      ['modCommercePro', K.L('ዘመናዊ ገበያ (B2B/B2C + Multi-Currency)', 'Commerce Pro (B2B/B2C + FX)')],
       ['modDispatch', K.L('የማጓጓዣ ሞጁል', 'Dispatch Module')],
+      ['modFreightBoard', K.L('የጭነት ገበያ (Uber Freight Load Board)', 'Freight Load Board (Bidding + e-POD)')],
+      ['modPlatformPro', K.L('የፕላትፎርም ማዕከል (Payouts & Disputes)', 'Platform Hub (Payouts & Disputes)')],
       ['modTransfer', K.L('የቅርንጫፍ ዝውውር', 'Branch Transfers')],
       ['modGatePass', K.L('የመውጫ ፈቃድ', 'Gate Pass')],
       ['modShift', K.L('የገንዘብ ፈረቃ', 'Cashier Shifts')],
