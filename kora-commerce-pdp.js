@@ -17,6 +17,7 @@
 
   let pdpCssInjected = false;
   let filters = {
+    source: 'all',       // 'all' | 'catalog' | 'ads'
     availability: 'ALL', // 'ALL' | 'IN_STOCK' | 'LOW_STOCK' | 'LEAD_TIME'
     location: 'ALL',
     spec: 'ALL',
@@ -29,6 +30,7 @@
   let pageLimit = 48;
   let lastSig = '';
   let skeletonTimer = null;
+  let searchDebounce = null;
 
   function ensurePdpCss() {
     if (pdpCssInjected || !document?.head) return;
@@ -36,65 +38,376 @@
     const st = document.createElement('style');
     st.id = 'koraCommercePdpCss';
     st.textContent = `
-      .km-filter-panel {
-        background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
-        padding: 12px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;
-        box-shadow: var(--card-highlight), var(--card-shadow);
+      :root {
+        --km-border-subtle: rgba(255, 255, 255, 0.085);
+        --km-border-hover: rgba(255, 255, 255, 0.16);
+        --km-surface: var(--surface);
+        --km-surface-muted: var(--surface-deep);
+        --km-media-bg: #131926;
+        --km-media-stroke: rgba(148, 163, 184, 0.35);
+        --km-media-fill: rgba(148, 163, 184, 0.10);
+        --km-tag-bg: rgba(11, 15, 24, 0.80);
+        --km-tag-text: #f1f5f9;
+        --km-accent: #0d9488;
+        --km-accent-hover: #0f766e;
+        --km-accent-fg: #ffffff;
+        --km-bulk-ink: #6ee7b7;
+        --km-sheet-shadow: 0 -10px 32px rgba(0, 0, 0, 0.34);
+        --km-font-sans: system-ui, -apple-system, 'Segoe UI', 'Noto Sans Ethiopic', 'Abyssinica SIL', sans-serif;
       }
-      .km-card {
-        background: var(--surface); border: 1px solid var(--border); border-radius: 18px;
-        padding: 13px; display: flex; flex-direction: column; gap: 8px;
-        box-shadow: var(--card-highlight), var(--card-shadow); transition: border-color 0.16s ease;
+      [data-theme="light"] {
+        --km-border-subtle: rgba(15, 23, 42, 0.09);
+        --km-border-hover: rgba(15, 23, 42, 0.18);
+        --km-surface: #ffffff;
+        --km-surface-muted: #f4f6f9;
+        --km-media-bg: #f3f5f8;
+        --km-media-stroke: rgba(51, 65, 85, 0.32);
+        --km-media-fill: rgba(15, 23, 42, 0.045);
+        --km-tag-bg: rgba(255, 255, 255, 0.92);
+        --km-tag-text: #0f172a;
+        --km-accent: #0f766e;
+        --km-accent-hover: #115e59;
+        --km-accent-fg: #ffffff;
+        --km-bulk-ink: #047857;
+        --km-sheet-shadow: 0 -10px 32px rgba(15, 23, 42, 0.12);
       }
-      .km-card:active { border-color: var(--teal); }
-      .km-trust-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 10.5px; color: var(--muted); font-weight: 600; }
-      .km-verified { color: var(--teal-ink); display: inline-flex; align-items: center; gap: 3px; font-weight: 700; }
-      .km-stars { color: var(--amber); font-weight: 800; letter-spacing: 0.5px; }
-      .km-tier-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
-      .km-tier-box {
-        background: var(--surface-deep); border: 1px solid var(--border); border-radius: 10px;
-        padding: 6px 7px; text-align: center; cursor: pointer;
-      }
-      .km-tier-box.on { background: var(--pill-teal-bg); border-color: var(--teal); }
-      .km-tier-q { display: block; font-size: 10px; color: var(--muted); font-weight: 700; }
-      .km-tier-p { font-size: 12px; font-weight: 800; font-family: ui-monospace, monospace; color: var(--text); }
-      .km-tier-box.on .km-tier-p { color: var(--teal-ink); }
 
-      /* Full Mobile Product Detail Sheet (PDP) with Sticky Buy/RFQ Bottom Bar */
-      .km-pdp-bg {
-        position: fixed; inset: 0; z-index: 760; background: rgba(4, 7, 14, 0.72);
+      /* ===== 2-Row Marketplace Header (<= 18% viewport height, zero clutter) ===== */
+      .km-shell {
+        display: flex; flex-direction: column; gap: 14px;
+        font-family: var(--km-font-sans); line-height: 1.48;
+      }
+      .km-header {
+        position: sticky; top: 0; z-index: 30;
+        background: var(--bg);
+        padding: 4px 0 0;
+        margin: -6px -2px 0;
+      }
+      .km-head-row1 {
+        display: flex; align-items: center; gap: 8px; height: 42px;
+      }
+      .km-search-box {
+        flex: 1; min-width: 0; height: 40px;
+        display: flex; align-items: center; gap: 6px;
+        background: var(--km-surface);
+        border: 1px solid var(--km-border-subtle);
+        border-radius: 12px; padding: 0 6px 0 11px;
+        transition: border-color 0.15s ease;
+      }
+      .km-search-box:focus-within { border-color: var(--km-border-hover); }
+      .km-search-ico { color: var(--muted); display: inline-flex; flex-shrink: 0; }
+      .km-search-inp {
+        flex: 1; min-width: 0; border: none; background: transparent; outline: none;
+        color: var(--text); font-family: var(--km-font-sans); font-size: 13.5px;
+        line-height: 1.4; height: 100%; padding: 0;
+      }
+      .km-search-inp::placeholder { color: var(--muted); }
+      .km-inline-btn {
+        position: relative; height: 30px; min-width: 30px; padding: 0 7px;
+        border: none; border-radius: 8px; background: transparent; color: var(--muted);
+        display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+        cursor: pointer; font-size: 11px; font-weight: 600; flex-shrink: 0;
+        transition: background 0.14s ease, color 0.14s ease;
+      }
+      .km-inline-btn:hover { background: var(--km-surface-muted); color: var(--text); }
+      .km-inline-btn.has-active { color: var(--km-accent); }
+      .km-filter-dot {
+        min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px;
+        background: var(--km-accent); color: var(--km-accent-fg);
+        font-size: 10px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center;
+        font-variant-numeric: tabular-nums;
+      }
+      .km-search-div { width: 1px; height: 18px; background: var(--km-border-subtle); flex-shrink: 0; }
+
+      .km-cur-pill {
+        height: 40px; padding: 0 9px; border-radius: 12px;
+        background: var(--km-surface); border: 1px solid var(--km-border-subtle);
+        color: var(--text); font-size: 11.5px; font-weight: 700;
+        font-variant-numeric: tabular-nums; cursor: pointer; outline: none; flex-shrink: 0;
+      }
+      .km-cart-btn {
+        position: relative; width: 40px; height: 40px; border-radius: 12px;
+        background: var(--km-surface); border: 1px solid var(--km-border-subtle);
+        color: var(--text); display: inline-flex; align-items: center; justify-content: center;
+        cursor: pointer; flex-shrink: 0; transition: border-color 0.15s ease;
+      }
+      .km-cart-btn.on { border-color: var(--km-accent); color: var(--km-accent); }
+      .km-cart-badge {
+        position: absolute; top: -4px; right: -4px; min-width: 17px; height: 17px;
+        padding: 0 4px; border-radius: 999px; background: var(--km-accent); color: var(--km-accent-fg);
+        font-size: 10px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center;
+        font-variant-numeric: tabular-nums; border: 2px solid var(--bg);
+      }
+
+      /* Row 2: Clean Scrollable Underline Tabs + Role Separation Toggle */
+      .km-head-row2 {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        margin-top: 4px; border-bottom: 1px solid var(--km-border-subtle);
+      }
+      .km-tabs {
+        display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none;
+        flex: 1; min-width: 0;
+      }
+      .km-tabs::-webkit-scrollbar { display: none; }
+      .km-tab {
+        position: relative; height: 38px; padding: 0 10px;
+        background: transparent; border: none; color: var(--muted);
+        font-family: var(--km-font-sans); font-size: 13px; font-weight: 600;
+        line-height: 1.35; white-space: nowrap; cursor: pointer;
+        display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
+        transition: color 0.15s ease;
+      }
+      .km-tab:hover { color: var(--text); }
+      .km-tab.active { color: var(--text); font-weight: 700; }
+      .km-tab.active::after {
+        content: ''; position: absolute; left: 8px; right: 8px; bottom: 0;
+        height: 2px; border-radius: 2px 2px 0 0; background: var(--km-accent);
+      }
+      .km-tab-cnt {
+        font-size: 11px; font-weight: 700; color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .km-tab.active .km-tab-cnt { color: var(--km-accent); }
+
+      /* Role Separation: Restrained Seller Studio Toggle */
+      .km-role-toggle {
+        height: 28px; padding: 0 10px; margin-bottom: 4px; border-radius: 999px;
+        background: var(--km-surface); border: 1px solid var(--km-border-subtle);
+        color: var(--muted); font-family: var(--km-font-sans); font-size: 11.5px; font-weight: 600;
+        display: inline-flex; align-items: center; gap: 5px; cursor: pointer; flex-shrink: 0;
+        white-space: nowrap; transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+      }
+      .km-role-toggle:hover { border-color: var(--km-border-hover); color: var(--text); }
+      .km-role-toggle.on {
+        background: var(--km-accent); border-color: var(--km-accent); color: var(--km-accent-fg);
+      }
+
+      /* ===== Visual-First Product Grid & Cards (Anti-Template, Zero Glow) ===== */
+      .km-grid {
+        display: grid; grid-template-columns: 1fr; gap: 14px;
+      }
+      @media (min-width: 560px) { .km-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+      @media (min-width: 980px) { .km-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+      .km-card {
+        background: var(--km-surface);
+        border: 1px solid var(--km-border-subtle);
+        border-radius: 16px;
+        overflow: hidden;
+        display: flex; flex-direction: column;
+        transition: border-color 0.16s ease, transform 0.14s ease;
+      }
+      .km-card:hover { border-color: var(--km-border-hover); }
+      .km-card:active { transform: scale(0.995); }
+
+      .km-media {
+        position: relative; width: 100%; aspect-ratio: 4 / 3;
+        background: var(--km-media-bg); overflow: hidden; cursor: pointer;
+        border-bottom: 1px solid var(--km-border-subtle);
+        display: flex; align-items: center; justify-content: center;
+      }
+      .km-media img {
+        width: 100%; height: 100%; object-fit: cover; display: block;
+      }
+      .km-illus {
+        width: 100%; height: 100%; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 8px; padding: 20px;
+      }
+      .km-illus svg { width: 72px; height: 72px; opacity: 0.92; }
+      .km-illus-lbl {
+        font-size: 11px; font-weight: 600; color: var(--muted);
+        letter-spacing: 0.02em; text-transform: uppercase;
+      }
+
+      .km-status-tag {
+        position: absolute; top: 10px; left: 10px;
+        display: inline-flex; align-items: center; gap: 6px;
+        padding: 4px 9px; border-radius: 999px;
+        background: var(--km-tag-bg); color: var(--km-tag-text);
+        border: 1px solid var(--km-border-subtle);
         backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+        font-size: 11px; font-weight: 600; line-height: 1.25;
+      }
+      .km-dot { width: 6px; height: 6px; border-radius: 999px; flex-shrink: 0; }
+      .km-dot.emerald { background: var(--emerald); }
+      .km-dot.amber { background: var(--amber); }
+      .km-dot.primary { background: var(--primary); }
+
+      .km-body {
+        padding: 16px; display: flex; flex-direction: column; gap: 8px;
+        flex: 1; cursor: pointer;
+      }
+      /* 1. Product Title */
+      .km-title {
+        margin: 0; font-size: 15px; font-weight: 700; color: var(--text);
+        line-height: 1.44;
+        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+      }
+      /* 2. Verified Supplier + On-Time % (Muted 12px inline, no heavy pill) */
+      .km-supplier-line {
+        display: flex; align-items: center; flex-wrap: wrap; gap: 5px;
+        font-size: 12px; color: var(--muted); line-height: 1.4;
+      }
+      .km-verified-ico { color: var(--km-accent); display: inline-flex; align-items: center; }
+      .km-stars { color: var(--amber); font-weight: 700; font-variant-numeric: tabular-nums; }
+
+      /* 3. Bold Primary Price + Subtle Inline Bulk Tier */
+      .km-price-row {
+        display: flex; align-items: baseline; justify-content: space-between;
+        flex-wrap: wrap; gap: 6px; margin-top: 2px;
+      }
+      .km-price-main {
+        font-size: 17px; font-weight: 800; color: var(--text);
+        font-variant-numeric: tabular-nums; letter-spacing: -0.01em; line-height: 1.3;
+      }
+      .km-price-unit { font-size: 12px; font-weight: 500; color: var(--muted); }
+      .km-bulk-inline {
+        font-size: 12px; font-weight: 600; color: var(--km-bulk-ink);
+        font-variant-numeric: tabular-nums; line-height: 1.35;
+      }
+
+      /* 4. Subtle Escrow Shield Line */
+      .km-escrow-line {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        font-size: 11.5px; color: var(--muted); line-height: 1.35; margin-top: auto; padding-top: 2px;
+      }
+      .km-escrow-left { display: inline-flex; align-items: center; gap: 5px; }
+      .km-escrow-left svg { color: var(--km-accent); width: 13px; height: 13px; flex-shrink: 0; }
+
+      /* Clean 2-Action Footer (No 3-button clutter, ZERO neon glow) */
+      .km-actions {
+        display: flex; align-items: center; gap: 8px;
+        padding: 0 16px 16px;
+      }
+      .km-btn-primary {
+        flex: 1; min-height: 42px; padding: 0 16px; border-radius: 10px;
+        background: var(--km-accent); color: var(--km-accent-fg);
+        border: 1px solid var(--km-accent);
+        font-family: var(--km-font-sans); font-size: 13.5px; font-weight: 700;
+        cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+        transition: background 0.14s ease;
+      }
+      .km-btn-primary:hover { background: var(--km-accent-hover); }
+      .km-btn-ghost {
+        min-height: 42px; padding: 0 14px; border-radius: 10px;
+        background: transparent; color: var(--text);
+        border: 1px solid var(--km-border-subtle);
+        font-family: var(--km-font-sans); font-size: 13px; font-weight: 600;
+        cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+        transition: border-color 0.14s ease, background 0.14s ease;
+      }
+      .km-btn-ghost:hover { border-color: var(--km-border-hover); background: var(--km-surface-muted); }
+
+      /* ===== Slide-Up Filter Bottom Sheet (Airbnb / Apple Store Style) ===== */
+      .km-sheet-bg {
+        position: fixed; inset: 0; z-index: 750;
+        background: rgba(4, 7, 14, 0.56);
+        backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+        display: none; align-items: flex-end; justify-content: center;
+      }
+      .km-sheet-bg.open { display: flex; }
+      .km-sheet {
+        width: 100%; max-width: 540px; max-height: 86vh;
+        background: var(--km-surface);
+        border: 1px solid var(--km-border-subtle); border-bottom: none;
+        border-radius: 22px 22px 0 0;
+        display: flex; flex-direction: column; overflow: hidden;
+        box-shadow: var(--km-sheet-shadow);
+        animation: ksSheetIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .km-sheet-handle {
+        width: 36px; height: 4px; border-radius: 999px;
+        background: var(--km-border-hover); margin: 10px auto 2px; flex-shrink: 0;
+      }
+      .km-sheet-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 10px 16px 12px; border-bottom: 1px solid var(--km-border-subtle); flex-shrink: 0;
+      }
+      .km-sheet-head b { font-size: 15px; font-weight: 700; color: var(--text); }
+      .km-sheet-body {
+        flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+        padding: 16px; display: flex; flex-direction: column; gap: 18px;
+      }
+      .km-f-sec-lbl {
+        display: block; font-size: 12px; font-weight: 700; color: var(--muted);
+        margin-bottom: 8px; letter-spacing: 0.01em;
+      }
+      .km-f-chips { display: flex; flex-wrap: wrap; gap: 7px; }
+      .km-f-pill {
+        min-height: 34px; padding: 6px 12px; border-radius: 999px;
+        background: var(--km-surface-muted); color: var(--text);
+        border: 1px solid var(--km-border-subtle);
+        font-family: var(--km-font-sans); font-size: 12.5px; font-weight: 600;
+        cursor: pointer; transition: border-color 0.14s ease, background 0.14s ease;
+      }
+      .km-f-pill.on {
+        background: var(--km-accent); border-color: var(--km-accent); color: var(--km-accent-fg);
+      }
+      .km-sheet-foot {
+        display: flex; align-items: center; gap: 10px;
+        padding: 12px 16px max(14px, env(safe-area-inset-bottom));
+        border-top: 1px solid var(--km-border-subtle); background: var(--km-surface); flex-shrink: 0;
+      }
+
+      /* ===== Seller Studio View (Role Separation) ===== */
+      .km-seller-bar {
+        display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+        padding: 14px 16px; border-radius: 16px;
+        background: var(--km-surface); border: 1px solid var(--km-border-subtle);
+      }
+      .km-seller-row {
+        display: flex; align-items: center; justify-content: space-between; gap: 12px;
+        padding: 14px 16px; border-radius: 14px;
+        background: var(--km-surface); border: 1px solid var(--km-border-subtle);
+      }
+
+      /* ===== Full Mobile Product Detail Sheet (PDP) with Sticky Buy/RFQ Bar ===== */
+      .km-trust-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--muted); font-weight: 600; }
+      .km-verified { color: var(--km-accent); display: inline-flex; align-items: center; gap: 4px; font-weight: 700; }
+      .km-tier-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+      .km-tier-box {
+        background: var(--km-surface-muted); border: 1px solid var(--km-border-subtle); border-radius: 10px;
+        padding: 8px; text-align: center; cursor: pointer;
+      }
+      .km-tier-box.on { border-color: var(--km-accent); background: var(--km-surface); }
+      .km-tier-q { display: block; font-size: 11px; color: var(--muted); font-weight: 600; }
+      .km-tier-p { font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--text); }
+      .km-tier-box.on .km-tier-p { color: var(--km-accent); }
+
+      .km-pdp-bg {
+        position: fixed; inset: 0; z-index: 760; background: rgba(4, 7, 14, 0.62);
+        backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
         display: none; align-items: flex-end; justify-content: center;
       }
       .km-pdp-bg.open { display: flex; }
       .km-pdp-sheet {
         width: 100%; max-width: 560px; max-height: 92vh; height: 92dvh;
-        background: var(--bg); border: 1px solid var(--border-strong); border-bottom: none;
-        border-radius: 24px 24px 0 0; display: flex; flex-direction: column; overflow: hidden;
-        box-shadow: 0 -16px 48px var(--shadow); animation: ksSheetIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+        background: var(--bg); border: 1px solid var(--km-border-subtle); border-bottom: none;
+        border-radius: 22px 22px 0 0; display: flex; flex-direction: column; overflow: hidden;
+        box-shadow: var(--km-sheet-shadow); animation: ksSheetIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
       }
       .km-pdp-head {
         display: flex; align-items: center; justify-content: space-between; gap: 8px;
-        padding: 12px 14px; background: var(--surface); border-bottom: 1px solid var(--border); flex-shrink: 0;
+        padding: 14px 16px; background: var(--km-surface); border-bottom: 1px solid var(--km-border-subtle); flex-shrink: 0;
       }
       .km-pdp-body {
         flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
-        padding: 12px 14px 24px; display: flex; flex-direction: column; gap: 11px;
+        padding: 14px 16px 24px; display: flex; flex-direction: column; gap: 12px;
       }
       .km-pdp-sticky {
-        flex-shrink: 0; background: var(--nav-glass); backdrop-filter: blur(18px);
-        border-top: 1px solid var(--border); padding: 10px 14px max(12px, env(safe-area-inset-bottom));
+        flex-shrink: 0; background: var(--km-surface);
+        border-top: 1px solid var(--km-border-subtle); padding: 12px 16px max(14px, env(safe-area-inset-bottom));
         display: flex; align-items: center; gap: 8px;
       }
-      .km-pdp-sticky .btn { min-height: 46px; }
-      .km-spec-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
-      .km-spec-tbl td { padding: 7px 6px; border-bottom: 1px solid var(--border); }
+      .km-pdp-sticky .btn { min-height: 44px; }
+      .km-spec-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+      .km-spec-tbl td { padding: 8px 6px; border-bottom: 1px solid var(--km-border-subtle); }
       .km-spec-tbl tr:last-child td { border-bottom: none; }
       .km-spec-tbl td:first-child { color: var(--muted); font-weight: 600; width: 42%; }
-      .km-spec-tbl td:last-child { font-weight: 700; text-align: right; }
+      .km-spec-tbl td:last-child { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
       @media (min-width: 640px) {
-        .km-pdp-bg { align-items: center; padding: 16px; }
-        .km-pdp-sheet { height: auto; max-height: 88vh; border-radius: 22px; border-bottom: 1px solid var(--border-strong); }
+        .km-sheet-bg, .km-pdp-bg { align-items: center; padding: 16px; }
+        .km-sheet, .km-pdp-sheet { height: auto; max-height: 86vh; border-radius: 20px; border-bottom: 1px solid var(--km-border-subtle); }
       }
     `;
     document.head.appendChild(st);
@@ -635,138 +948,440 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 7. World-Class Minimalist Marketplace Discovery View (Drop-in Renderer)
+  // 7. Category-Aware Editorial Placeholder Illustrations (Visual-First Cards)
   // ---------------------------------------------------------------------------
-  function renderMarketplaceView(sub, root) {
-    ensurePdpCss();
-    K.commerce?.sweepExpiredReservations?.();
-    const q = (document.getElementById('globalSearch')?.value || '').trim();
-    const allSource = enrichListings(sub || 'all');
+  function buildCategoryPlaceholderSvg(category, title = '') {
+    const hay = `${category || ''} ${title || ''}`.toLowerCase();
+    let kind = 'box';
+    if (/(steel|metal|iron|angle|pipe|ltz|flat|sheet|rebar|ብረት|አንግል|ቱቦ|ላሜራ)/.test(hay)) kind = 'metal';
+    else if (/(cement|build|construct|wood|paint|hardware|ሲሚንቶ|ግንባታ|እንጨት|ቀለም)/.test(hay)) kind = 'construction';
+    else if (/(drink|bever|water|food|oil|sugar|flour|መጠጥ|ምግብ|ዘይት|ስኳር|ዱቄት)/.test(hay)) kind = 'fmcg';
+    else if (/(pharm|med|health|clinic|መድሀኒት|ሕክምና)/.test(hay)) kind = 'pharma';
+    else if (/(elec|machin|tool|motor|cable|ኤሌክትሪክ|ማሽን|መሳሪያ)/.test(hay)) kind = 'hardware';
 
+    const svgs = {
+      metal: `<svg viewBox="0 0 80 80" fill="none" stroke="var(--km-media-stroke)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M14 50 38 36 66 50 42 64Z" fill="var(--km-media-fill)"/>
+        <path d="M14 38 38 24 66 38 42 52Z" fill="var(--km-media-fill)"/>
+        <path d="M14 26 38 12 66 26 42 40Z"/>
+        <path d="M14 26v24M42 40v24M66 26v24"/>
+      </svg>`,
+      construction: `<svg viewBox="0 0 80 80" fill="none" stroke="var(--km-media-stroke)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="14" y="42" width="24" height="18" rx="2" fill="var(--km-media-fill)"/>
+        <rect x="42" y="42" width="24" height="18" rx="2" fill="var(--km-media-fill)"/>
+        <rect x="28" y="20" width="24" height="18" rx="2"/>
+        <path d="M10 64h60"/>
+      </svg>`,
+      fmcg: `<svg viewBox="0 0 80 80" fill="none" stroke="var(--km-media-stroke)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M24 22h10v6l4 6v26a3 3 0 0 1-3 3H23a3 3 0 0 1-3-3V34l4-6z" fill="var(--km-media-fill)"/>
+        <path d="M46 26h12v34a3 3 0 0 1-3 3h-6a3 3 0 0 1-3-3z"/>
+        <path d="M20 42h18M46 38h12"/>
+      </svg>`,
+      pharma: `<svg viewBox="0 0 80 80" fill="none" stroke="var(--km-media-stroke)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="18" y="18" width="44" height="44" rx="10" fill="var(--km-media-fill)"/>
+        <path d="M40 28v24M28 40h24"/>
+      </svg>`,
+      hardware: `<svg viewBox="0 0 80 80" fill="none" stroke="var(--km-media-stroke)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="40" cy="40" r="14" fill="var(--km-media-fill)"/>
+        <circle cx="40" cy="40" r="5"/>
+        <path d="M40 16v8M40 56v8M16 40h8M56 40h8M23 23l6 6M51 51l6 6M57 23l-6 6M29 51l-6 6"/>
+      </svg>`,
+      box: `<svg viewBox="0 0 80 80" fill="none" stroke="var(--km-media-stroke)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M40 14 64 26v28L40 66 16 54V26z" fill="var(--km-media-fill)"/>
+        <path d="M16 26 40 38 64 26M40 38v28M28 20l24 12"/>
+      </svg>`
+    };
+    const catLabel = String(category || K.L('ምርት', 'Product')).trim();
+    return `<div class="km-illus">${svgs[kind]}<span class="km-illus-lbl">${K.esc(catLabel)}</span></div>`;
+  }
+
+  function getActiveFilterCount() {
+    let n = 0;
+    if (K.state.categoryFilter && K.state.categoryFilter !== 'ALL') n++;
+    if (filters.source && filters.source !== 'all') n++;
+    if (filters.availability !== 'ALL') n++;
+    if (filters.location !== 'ALL') n++;
+    if (filters.spec !== 'ALL') n++;
+    if (filters.priceBand !== 'ALL') n++;
+    if (filters.sortBy !== 'RELEVANCE') n++;
+    return n;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 8. Slide-Up Filter Bottom Sheet (Categories, Source, Availability, Price, Sort)
+  // ---------------------------------------------------------------------------
+  function ensureFilterSheetContainer() {
+    let el = document.getElementById('koraFilterSheetOverlay');
+    if (!el && document?.body) {
+      el = document.createElement('div');
+      el.id = 'koraFilterSheetOverlay';
+      el.className = 'km-sheet-bg';
+      el.setAttribute('role', 'dialog');
+      el.setAttribute('aria-modal', 'true');
+      el.setAttribute('aria-label', K.L('ማጣሪያ እና ድርደራ', 'Filter & Sort'));
+      el.onclick = (e) => { if (e.target === el) closeFilterSheet(); };
+      document.body.appendChild(el);
+    }
+    return el;
+  }
+
+  function openFilterSheet() {
+    ensurePdpCss();
+    filters.showFilterBar = true;
+    renderFilterSheet();
+    K.ui?.ensureBackGuard?.();
+  }
+
+  function closeFilterSheet() {
+    filters.showFilterBar = false;
+    const el = document.getElementById('koraFilterSheetOverlay');
+    if (el) { el.classList.remove('open'); el.innerHTML = ''; }
+  }
+
+  function renderFilterSheet() {
+    const el = ensureFilterSheetContainer();
+    if (!el || !filters.showFilterBar) return;
+
+    const allSource = enrichListings('all');
     const cats = Array.from(new Set(allSource.map((a) => (a.category || '').trim()).filter((c) => c && c !== '-'))).sort((a, b) => a.localeCompare(b));
     const activeCat = (K.state.categoryFilter && K.state.categoryFilter !== 'ALL' && cats.includes(K.state.categoryFilter)) ? K.state.categoryFilter : 'ALL';
     const locations = Array.from(new Set(allSource.flatMap((a) => a.locations))).sort((a, b) => a.localeCompare(b));
     const specs = Array.from(new Set(allSource.flatMap((a) => a.specs.filter((r) => r.keyEn === 'Size / Dimension' || r.keyEn === 'Thickness' || r.keyEn === 'Material / Grade').map((r) => r.value)))).slice(0, 24);
+    const q = (document.getElementById('kmSearchInput')?.value ?? document.getElementById('globalSearch')?.value ?? '').trim();
 
-    const res = queryMarketplace({
-      sub: sub || 'all', query: q, category: activeCat,
+    const previewCnt = queryMarketplace({
+      sub: filters.source || 'all', query: q, category: activeCat,
       availability: filters.availability, location: filters.location,
       spec: filters.spec, priceBand: filters.priceBand, sortBy: filters.sortBy
-    });
-    const list = res.items;
+    }).items.length;
 
-    const sig = `${sub}|${activeCat}|${q}|${filters.availability}|${filters.location}|${filters.spec}|${filters.priceBand}|${filters.sortBy}`;
-    if (sig !== lastSig) { lastSig = sig; pageLimit = 48; }
+    const sortOpts = [
+      ['RELEVANCE', K.L('ተዛማጅነት', 'Best Match')],
+      ['PRICE_ASC', K.L('ዋጋ: ዝቅ ➔ ከፍ', 'Price: Low to High')],
+      ['PRICE_DESC', K.L('ዋጋ: ከፍ ➔ ዝቅ', 'Price: High to Low')],
+      ['RATING', K.L('ከፍተኛ ግምገማ', 'Top Rated')]
+    ];
+    const availOpts = [
+      ['ALL', K.L('ሁሉም', 'All')],
+      ['IN_STOCK', K.L('በመጋዘን አለ', 'In Stock')],
+      ['LOW_STOCK', K.L('አነስተኛ ቀሪ', 'Low Stock')],
+      ['LEAD_TIME', K.L('በትዕዛዝ', 'Lead Time')]
+    ];
+    const priceOpts = [
+      ['ALL', K.L('ሁሉም ዋጋ', 'Any Price')],
+      ['UNDER_1K', '< 1,000 ETB'],
+      ['1K_5K', '1,000 – 5,000 ETB'],
+      ['OVER_5K', '5,000+ ETB']
+    ];
+    const sourceOpts = [
+      ['all', K.L('ሁሉም ምርቶች', 'All Listings')],
+      ['catalog', K.L('የመጋዘን ካታሎግ', 'Catalog')],
+      ['ads', K.L('የገበያ ማስታወቂያ', 'Market Ads')]
+    ];
 
-    const activeCur = K.commerce.getActiveCurrency();
-    const holdsCnt = K.commerce.getActiveReservations().length;
-    const fmt = K.commerce.fmtCurrency;
-    const activeFilterCnt = [filters.availability, filters.location, filters.spec, filters.priceBand].filter((x) => x !== 'ALL').length;
-
-    root.innerHTML = `
-      ${cats.length > 1 ? `
-        <div class="chip-row" role="tablist" aria-label="${K.esc(K.L('ምድቦች', 'Categories'))}">
-          <button type="button" class="f-chip ${activeCat === 'ALL' ? 'on' : ''}" onclick="Kora.ui.setCategoryFilter('ALL')">${K.esc(K.L('ሁሉም', 'All'))}</button>
-          ${cats.map((c) => `<button type="button" class="f-chip ${activeCat === c ? 'on' : ''}" onclick="Kora.ui.setCategoryFilter('${K.escJs(c)}')">${K.esc(c)}</button>`).join('')}
-        </div>` : ''}
-
-      <div class="card-row">
-        <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
-          <button type="button" class="btn teal sm" onclick="KoraCommerce.openPublishModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.L('አሳትም', 'Publish'))}</span></button>
-          <button type="button" class="btn ${activeFilterCnt || filters.showFilterBar ? 'soft-primary' : 'muted'} sm" onclick="KoraCommercePdp.toggleFilterPanel()">⚙ ${K.esc(K.L('ማጣሪያ', 'Filters'))}${activeFilterCnt ? ` (${activeFilterCnt})` : ''}</button>
-          ${holdsCnt ? `<button type="button" class="btn amber sm" onclick="KoraCommerce.openHoldsModal()">🔒 ${holdsCnt}</button>` : ''}
+    el.innerHTML = `
+      <div class="km-sheet">
+        <div class="km-sheet-handle"></div>
+        <div class="km-sheet-head">
+          <b>${K.esc(K.L('ማጣሪያ እና ድርደራ', 'Filters & Sort'))}</b>
+          <button type="button" class="icon-btn sm" aria-label="${K.esc(K.t('close'))}" onclick="KoraCommercePdp.closeFilterSheet()">${K.ico('close', 'ic-sm')}</button>
         </div>
-        <div style="display:flex;gap:5px;align-items:center;">
-          <select class="sel sm mono" style="width:auto;height:34px;min-height:34px;padding:0 8px;" aria-label="Currency" onchange="KoraCommerce.setDisplayCurrency(this.value)">
-            ${(K.commerce?.CURRENCIES || []).map((c) => `<option value="${c.code}" ${c.code === activeCur.code ? 'selected' : ''}>${c.code}</option>`).join('')}
-          </select>
-          ${(K.isOwner() || K.hasPerm('banks')) ? `<button type="button" class="icon-btn sm" onclick="KoraCommerce.openFxModal()" title="FX" aria-label="FX Rates">${K.ico('globe', 'ic-xs')}</button>` : ''}
-        </div>
-      </div>
 
-      ${filters.showFilterBar ? `
-        <div class="km-filter-panel">
+        <div class="km-sheet-body">
           <div>
-            <label class="lbl">${K.esc(K.L('የክምችት ሁኔታ', 'Availability'))}</label>
-            <select class="sel sm" onchange="KoraCommercePdp.setFilter('availability',this.value)">
-              <option value="ALL" ${filters.availability === 'ALL' ? 'selected' : ''}>${K.esc(K.L('ሁሉም', 'All'))}</option>
-              <option value="IN_STOCK" ${filters.availability === 'IN_STOCK' ? 'selected' : ''}>${K.esc(K.L('በመጋዘን አለ', 'In Stock'))}</option>
-              <option value="LOW_STOCK" ${filters.availability === 'LOW_STOCK' ? 'selected' : ''}>${K.esc(K.L('አነስተኛ ቀሪ', 'Low Stock'))}</option>
-              <option value="LEAD_TIME" ${filters.availability === 'LEAD_TIME' ? 'selected' : ''}>${K.esc(K.L('በትዕዛዝ (Lead Time)', 'Lead Time'))}</option>
-            </select>
+            <span class="km-f-sec-lbl">${K.esc(K.L('ደርድር', 'Sort By'))}</span>
+            <div class="km-f-chips">
+              ${sortOpts.map(([v, l]) => `<button type="button" class="km-f-pill ${filters.sortBy === v ? 'on' : ''}" onclick="KoraCommercePdp.setFilter('sortBy','${v}',true)">${K.esc(l)}</button>`).join('')}
+            </div>
           </div>
+
+          ${cats.length > 0 ? `
+            <div>
+              <span class="km-f-sec-lbl">${K.esc(K.L('ምድቦች', 'Categories'))}</span>
+              <div class="km-f-chips">
+                <button type="button" class="km-f-pill ${activeCat === 'ALL' ? 'on' : ''}" onclick="KoraCommercePdp.setCategoryInSheet('ALL')">${K.esc(K.L('ሁሉም', 'All'))}</button>
+                ${cats.map((c) => `<button type="button" class="km-f-pill ${activeCat === c ? 'on' : ''}" onclick="KoraCommercePdp.setCategoryInSheet('${K.escJs(c)}')">${K.esc(c)}</button>`).join('')}
+              </div>
+            </div>` : ''}
+
           <div>
-            <label class="lbl">${K.esc(K.L('ቦታ / ቅርንጫፍ', 'Location'))}</label>
-            <select class="sel sm" onchange="KoraCommercePdp.setFilter('location',this.value)">
-              <option value="ALL">${K.esc(K.L('ሁሉም ቦታዎች', 'All Locations'))}</option>
-              ${locations.map((l) => `<option value="${K.esc(l)}" ${filters.location === l ? 'selected' : ''}>${K.esc(l)}</option>`).join('')}
-            </select>
+            <span class="km-f-sec-lbl">${K.esc(K.L('የዋጋ ክልል', 'Price Range'))}</span>
+            <div class="km-f-chips">
+              ${priceOpts.map(([v, l]) => `<button type="button" class="km-f-pill ${filters.priceBand === v ? 'on' : ''}" onclick="KoraCommercePdp.setFilter('priceBand','${v}',true)">${K.esc(l)}</button>`).join('')}
+            </div>
           </div>
+
           <div>
-            <label class="lbl">${K.esc(K.L('የዋጋ ክልል', 'Price Band'))}</label>
-            <select class="sel sm" onchange="KoraCommercePdp.setFilter('priceBand',this.value)">
-              <option value="ALL" ${filters.priceBand === 'ALL' ? 'selected' : ''}>${K.esc(K.L('ሁሉም ዋጋ', 'Any Price'))}</option>
-              <option value="UNDER_1K" ${filters.priceBand === 'UNDER_1K' ? 'selected' : ''}>&lt; 1,000 ETB</option>
-              <option value="1K_5K" ${filters.priceBand === '1K_5K' ? 'selected' : ''}>1,000 – 5,000 ETB</option>
-              <option value="OVER_5K" ${filters.priceBand === 'OVER_5K' ? 'selected' : ''}>5,000+ ETB</option>
-            </select>
+            <span class="km-f-sec-lbl">${K.esc(K.L('የክምችት ሁኔታ', 'Availability'))}</span>
+            <div class="km-f-chips">
+              ${availOpts.map(([v, l]) => `<button type="button" class="km-f-pill ${filters.availability === v ? 'on' : ''}" onclick="KoraCommercePdp.setFilter('availability','${v}',true)">${K.esc(l)}</button>`).join('')}
+            </div>
           </div>
+
           <div>
-            <label class="lbl">${K.esc(K.L('ደርድር / Spec', 'Sort / Spec'))}</label>
-            <select class="sel sm" onchange="KoraCommercePdp.setFilter('sortBy',this.value)">
-              <option value="RELEVANCE" ${filters.sortBy === 'RELEVANCE' ? 'selected' : ''}>${K.esc(K.L('ተዛማጅነት', 'Best Match'))}</option>
-              <option value="PRICE_ASC" ${filters.sortBy === 'PRICE_ASC' ? 'selected' : ''}>${K.esc(K.L('ዋጋ: ዝቅ ➔ ከፍ', 'Price: Low to High'))}</option>
-              <option value="PRICE_DESC" ${filters.sortBy === 'PRICE_DESC' ? 'selected' : ''}>${K.esc(K.L('ዋጋ: ከፍ ➔ ዝቅ', 'Price: High to Low'))}</option>
-              <option value="RATING" ${filters.sortBy === 'RATING' ? 'selected' : ''}>${K.esc(K.L('ከፍተኛ ግምገማ', 'Top Rated'))}</option>
-            </select>
+            <span class="km-f-sec-lbl">${K.esc(K.L('ምንጭ', 'Listing Type'))}</span>
+            <div class="km-f-chips">
+              ${sourceOpts.map(([v, l]) => `<button type="button" class="km-f-pill ${(filters.source || 'all') === v ? 'on' : ''}" onclick="KoraCommercePdp.setFilter('source','${v}',true)">${K.esc(l)}</button>`).join('')}
+            </div>
           </div>
-          ${specs.length ? `
-            <div style="grid-column:1/-1;">
-              <label class="lbl">${K.esc(K.L('ቴክኒካል መለኪያ (Spec)', 'Technical Spec'))}</label>
-              <select class="sel sm" onchange="KoraCommercePdp.setFilter('spec',this.value)">
+
+          <div class="grid-2">
+            <div>
+              <span class="km-f-sec-lbl">${K.esc(K.L('ቦታ / ቅርንጫፍ', 'Location'))}</span>
+              <select class="sel sm" onchange="KoraCommercePdp.setFilter('location',this.value,true)">
+                <option value="ALL">${K.esc(K.L('ሁሉም ቦታዎች', 'All Locations'))}</option>
+                ${locations.map((l) => `<option value="${K.esc(l)}" ${filters.location === l ? 'selected' : ''}>${K.esc(l)}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <span class="km-f-sec-lbl">${K.esc(K.L('ቴክኒካል መለኪያ (Spec)', 'Spec'))}</span>
+              <select class="sel sm" onchange="KoraCommercePdp.setFilter('spec',this.value,true)">
                 <option value="ALL">${K.esc(K.L('ሁሉም ዓይነቶች', 'All Specs'))}</option>
                 ${specs.map((sp) => `<option value="${K.esc(sp)}" ${filters.spec === sp ? 'selected' : ''}>${K.esc(sp)}</option>`).join('')}
               </select>
-            </div>` : ''}
-          ${activeFilterCnt ? `<button type="button" class="btn muted sm" style="grid-column:1/-1;" onclick="KoraCommercePdp.resetFilters()">${K.esc(K.L('ማጣሪያ አጽዳ', 'Reset Filters'))}</button>` : ''}
-        </div>` : ''}
+            </div>
+          </div>
+        </div>
 
-      <div class="cards-grid">
-        ${list.slice(0, pageLimit).map((a) => {
-          const img = K.getSafeImgSrc(K.getAttachment(a.photoRef));
-          const tier1 = a.tiers?.[0];
-          const specPreview = a.specs.filter((r) => ['Size / Dimension', 'Thickness', 'Batch / Lot No.'].includes(r.keyEn)).slice(0, 2).map((r) => r.value).join(' · ');
-          return `
-            <div class="km-card">
-              ${img ? `<img src="${K.esc(img)}" loading="lazy" decoding="async" style="width:100%;height:126px;object-fit:cover;border-radius:12px;cursor:pointer;" onclick="KoraCommercePdp.openPdpSheet('${K.escJs(a.id)}')">` : ''}
-              <div class="card-row" style="cursor:pointer;" onclick="KoraCommercePdp.openPdpSheet('${K.escJs(a.id)}')">
-                <b style="font-size:14px;">${K.esc(a.title)}</b>
-                <span class="pill ${a.stockStatus.cls}" style="font-size:10px;">${K.esc(a.stockStatus.label)}</span>
-              </div>
-              <div class="km-trust-row">
-                <span class="km-verified">✓ ${K.esc(a.trust.sellerName)}</span>
-                <span>· ${a.trust.onTimeRate}% ${K.esc(K.L('በሰዓቱ', 'On-Time'))}</span>
-                ${a.reviews.count > 0 ? `<span class="km-stars">★${a.reviews.avg} (${a.reviews.count})</span>` : ''}
-              </div>
-              ${specPreview ? `<div class="muted-sm mono">${K.esc(specPreview)}</div>` : ''}
-              <div class="card-row">
-                <b class="mono" style="color:var(--teal);font-size:15px;">${K.esc(fmt(a.basePrice))} <span class="muted-sm">/ ${K.esc(a.unitLabel)}</span></b>
-                ${tier1 ? `<span class="pill emerald" style="font-size:10px;">${K.fmtNum(tier1.minQty)}+: ${K.esc(fmt(tier1.unitPrice))}</span>` : ''}
-              </div>
-              <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
-                <span class="pill teal" style="font-size:9.5px;">🔒 Escrow</span>
-                ${a.moq > 1 ? `<span class="pill primary" style="font-size:9.5px;">MOQ ${K.fmtNum(a.moq)}</span>` : ''}
-                <span class="muted-sm" style="margin-left:auto;">${K.esc(a.locations[0] || '')}</span>
-              </div>
-              <div style="display:flex;gap:6px;margin-top:2px;">
-                <button type="button" class="btn muted sm" onclick="KoraCommercePdp.openPdpSheet('${K.escJs(a.id)}')">${K.esc(K.L('ዝርዝር', 'Specs'))}</button>
-                <button type="button" class="btn soft-primary sm" onclick="KoraCommerce.openRfqModal('${K.escJs(a.id)}')">RFQ</button>
-                <button type="button" class="btn teal sm" style="flex:1;" onclick="KoraCommercePdp.openExpressCheckout('${K.escJs(a.id)}')">${K.esc(K.L('ግዛ', 'Buy'))}</button>
-              </div>
-            </div>`;
-        }).join('') || `<div style="grid-column:1/-1;">${global.KoraUX ? global.KoraUX.emptyHtml(K.t('noData'), K.L('ማጣሪያውን ያስተካክሉ ወይም አዲስ ምርት ያሳትሙ', 'Adjust filters or publish a catalog item'), `<button type="button" class="btn teal sm" onclick="KoraCommercePdp.resetFilters()">${K.esc(K.L('ሁሉንም አሳይ', 'Show All'))}</button>`) : K.esc(K.t('noData'))}</div>`}
-        ${list.length > pageLimit ? `<button type="button" class="btn muted sm" style="grid-column:1/-1;" onclick="KoraCommercePdp.loadMore()">${K.esc(K.L(`ተጨማሪ አሳይ (${pageLimit}/${list.length})`, `Load More (${pageLimit}/${list.length})`))}</button>` : ''}
+        <div class="km-sheet-foot">
+          <button type="button" class="km-btn-ghost" onclick="KoraCommercePdp.resetFilters(true)">${K.esc(K.L('አጽዳ', 'Reset'))}</button>
+          <button type="button" class="km-btn-primary" onclick="KoraCommercePdp.closeFilterSheet()">${K.esc(K.L(`${previewCnt} ምርቶችን አሳይ`, `Show ${previewCnt} Results`))}</button>
+        </div>
       </div>`;
+    el.classList.add('open');
+  }
+
+  // ---------------------------------------------------------------------------
+  // 9. World-Class 2-Row Marketplace Shell, Product Cards & Seller Studio
+  // ---------------------------------------------------------------------------
+  function buildProductCardsHtml(list, fmt) {
+    if (!list.length) {
+      return `<div style="grid-column:1/-1;">${global.KoraUX
+        ? global.KoraUX.emptyHtml(
+            K.L('ምንም ምርት አልተገኘም', 'No matching products'),
+            K.L('ፍለጋውን ወይም ማጣሪያውን ያስተካክሉ', 'Try adjusting your search or filters'),
+            `<button type="button" class="km-btn-primary" style="min-height:38px;padding:0 18px;" onclick="KoraCommercePdp.resetFilters()">${K.esc(K.L('ሁሉንም አሳይ', 'Show All'))}</button>`
+          )
+        : `<div class="muted-sm" style="text-align:center;padding:24px;">${K.esc(K.t('noData'))}</div>`}</div>`;
+    }
+
+    const cards = list.slice(0, pageLimit).map((a) => {
+      const img = K.getSafeImgSrc(K.getAttachment(a.photoRef));
+      const tier1 = a.tiers?.[0];
+      const statusText = a.stockStatus.code === 'IN_STOCK'
+        ? K.L('በመጋዘን አለ', 'In Stock')
+        : (a.stockStatus.code === 'LOW_STOCK'
+          ? K.L(`አነስተኛ (${K.fmtNum(a.stockStatus.qty)})`, `Low (${K.fmtNum(a.stockStatus.qty)})`)
+          : K.L(`በትዕዛዝ (${Number(a.leadTimeHrs ?? 24)}ሰ)`, `Lead ${Number(a.leadTimeHrs ?? 24)}h`));
+      const safeId = K.escJs(a.id);
+
+      return `
+        <article class="km-card">
+          <div class="km-media" role="button" tabindex="0" aria-label="${K.esc(a.title)}" onclick="KoraCommercePdp.openPdpSheet('${safeId}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();KoraCommercePdp.openPdpSheet('${safeId}');}">
+            ${img
+              ? `<img src="${K.esc(img)}" alt="${K.esc(a.title)}" loading="lazy" decoding="async">`
+              : buildCategoryPlaceholderSvg(a.category, a.title)}
+            <span class="km-status-tag"><span class="km-dot ${a.stockStatus.cls}"></span><span>${K.esc(statusText)}</span></span>
+          </div>
+
+          <div class="km-body" onclick="KoraCommercePdp.openPdpSheet('${safeId}')">
+            <h3 class="km-title">${K.esc(a.title)}</h3>
+            <div class="km-supplier-line">
+              <span class="km-verified-ico" aria-hidden="true">${K.ico('check', 'ic-xs')}</span>
+              <span>${K.esc(a.trust.sellerName)}</span>
+              <span>·</span>
+              <span>${a.trust.onTimeRate}% ${K.esc(K.L('በሰዓቱ', 'On-Time'))}</span>
+              ${a.reviews.count > 0 ? `<span>·</span><span class="km-stars">★ ${a.reviews.avg}</span>` : ''}
+            </div>
+
+            <div class="km-price-row">
+              <div>
+                <span class="km-price-main">${K.esc(fmt(a.basePrice))}</span>
+                <span class="km-price-unit"> / ${K.esc(a.unitLabel)}</span>
+              </div>
+              ${tier1 ? `<span class="km-bulk-inline">${K.fmtNum(tier1.minQty)}+ · ${K.esc(fmt(tier1.unitPrice))}</span>` : ''}
+            </div>
+
+            <div class="km-escrow-line">
+              <span class="km-escrow-left">${K.ico('shield', 'ic-xs')}<span>${K.esc(K.L('በEscrow የተጠበቀ', 'Escrow Protected'))}</span></span>
+              <span>${K.esc(a.locations[0] || '')}</span>
+            </div>
+          </div>
+
+          <div class="km-actions">
+            <button type="button" class="km-btn-primary" onclick="KoraCommercePdp.openExpressCheckout('${safeId}')">${K.esc(K.L('ግዛ', 'Buy'))}</button>
+            <button type="button" class="km-btn-ghost" onclick="KoraCommerce.openRfqModal('${safeId}')">RFQ</button>
+          </div>
+        </article>`;
+    }).join('');
+
+    const loadMoreBtn = list.length > pageLimit
+      ? `<button type="button" class="km-btn-ghost" style="grid-column:1/-1;" onclick="KoraCommercePdp.loadMore()">${K.esc(K.L(`ተጨማሪ አሳይ (${pageLimit}/${list.length})`, `Load More (${pageLimit}/${list.length})`))}</button>`
+      : '';
+
+    return cards + loadMoreBtn;
+  }
+
+  function renderSellerStudioBody(container) {
+    const canManage = K.isOwner() || K.hasPerm('sellPrice') || K.hasPerm('banks');
+    if (!canManage) {
+      container.innerHTML = `<div class="card" style="text-align:center;color:var(--rose);padding:24px;">${K.esc(K.t('hiddenVal'))}</div>`;
+      return;
+    }
+    const fmt = K.commerce.fmtCurrency;
+    const holdsCnt = K.commerce.getActiveReservations().length;
+    const allListings = enrichListings('all');
+    const published = allListings.filter((x) => x.isPublished || x.isCustomAd);
+
+    container.innerHTML = `
+      <div class="km-seller-bar">
+        <div>
+          <b style="font-size:15px;display:block;">${K.esc(K.L('የሻጭ ማዕከል (Sell & Manage)', 'Seller Studio'))}</b>
+          <span class="muted-sm">${K.esc(K.L(`${published.length} የታተሙ ምርቶች · ${holdsCnt} የተያዙ ክምችቶች`, `${published.length} published · ${holdsCnt} active holds`))}</span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <button type="button" class="km-btn-primary" style="min-height:38px;padding:0 14px;" onclick="KoraCommerce.openPublishModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.L('ወደ ገበያ አሳትም', 'Publish'))}</span></button>
+          <button type="button" class="km-btn-ghost" style="min-height:38px;padding:0 12px;" onclick="KoraAdmin.openAdModal()">${K.ico('sparkles', 'ic-xs')}<span>${K.esc(K.L('ማስታወቂያ', 'Post Ad'))}</span></button>
+          ${holdsCnt ? `<button type="button" class="km-btn-ghost" style="min-height:38px;padding:0 12px;" onclick="KoraCommerce.openHoldsModal()">${K.ico('lock', 'ic-xs')}<span>${holdsCnt}</span></button>` : ''}
+          ${(K.isOwner() || K.hasPerm('banks')) ? `<button type="button" class="km-btn-ghost" style="min-height:38px;padding:0 10px;" onclick="KoraCommerce.openFxModal()" title="FX Rates" aria-label="FX Rates">${K.ico('globe', 'ic-xs')}<span>FX</span></button>` : ''}
+        </div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:10px;margin-top:12px;">
+        ${(published.length ? published : allListings.slice(0, 12)).map((a) => `
+          <div class="km-seller-row">
+            <div style="min-width:0;flex:1;cursor:pointer;" onclick="KoraCommercePdp.openPdpSheet('${K.escJs(a.id)}')">
+              <b style="font-size:14px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${K.esc(a.title)}</b>
+              <div class="muted-sm" style="margin-top:2px;">
+                <span class="mono" style="color:var(--text);font-weight:700;">${K.esc(fmt(a.basePrice))}</span> / ${K.esc(a.unitLabel)}
+                · ${K.esc(a.stockStatus.label)}
+                ${a.isPublished ? ` · ${K.esc(a.visibility === 'PRIVATE_B2B' ? 'B2B' : 'Public')}` : ''}
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;flex-shrink:0;">
+              ${a.itemId ? `<button type="button" class="km-btn-ghost" style="min-height:34px;padding:0 10px;font-size:12px;" onclick="KoraCommerce.openPublishModal('${K.escJs(a.itemId)}')">${K.ico('edit', 'ic-xs')}</button>` : ''}
+              <button type="button" class="km-btn-ghost" style="min-height:34px;padding:0 10px;font-size:12px;" onclick="KoraAdmin.shareAdOrder('${K.escJs(a.id)}')" aria-label="Share">${K.ico('share', 'ic-xs')}</button>
+              ${a.isCustomAd && K.isOwner() ? `<button type="button" class="km-btn-ghost" style="min-height:34px;padding:0 10px;color:var(--rose);" onclick="KoraAdmin.delAd('${K.escJs(a.id)}')" aria-label="Delete">${K.ico('trash', 'ic-xs')}</button>` : ''}
+            </div>
+          </div>`).join('') || `<div class="muted-sm" style="text-align:center;padding:24px;">${K.esc(K.L('ምርት ለማሳተም «ወደ ገበያ አሳትም» ይንኩ', 'Tap Publish to list items in your store'))}</div>`}
+      </div>`;
+  }
+
+  function patchMarketResults() {
+    const grid = document.getElementById('kmResultsGrid');
+    if (!grid) return false;
+    const q = (document.getElementById('kmSearchInput')?.value || '').trim();
+    const allSource = enrichListings('all');
+    const cats = Array.from(new Set(allSource.map((a) => (a.category || '').trim()).filter((c) => c && c !== '-')));
+    const activeCat = (K.state.categoryFilter && K.state.categoryFilter !== 'ALL' && cats.includes(K.state.categoryFilter)) ? K.state.categoryFilter : 'ALL';
+    const res = queryMarketplace({
+      sub: filters.source || 'all', query: q, category: activeCat,
+      availability: filters.availability, location: filters.location,
+      spec: filters.spec, priceBand: filters.priceBand, sortBy: filters.sortBy
+    });
+    const sig = `${filters.source}|${activeCat}|${q}|${filters.availability}|${filters.location}|${filters.spec}|${filters.priceBand}|${filters.sortBy}`;
+    if (sig !== lastSig) { lastSig = sig; pageLimit = 48; }
+    grid.innerHTML = buildProductCardsHtml(res.items, K.commerce.fmtCurrency);
+    const clr = document.getElementById('kmSearchClr');
+    if (clr) clr.style.display = q ? 'inline-flex' : 'none';
+    return true;
+  }
+
+  function renderMarketplaceView(sub, root) {
+    ensurePdpCss();
+    K.commerce?.sweepExpiredReservations?.();
+
+    // Normalize legacy sub-tab keys seamlessly (zero breaking changes!)
+    let activeTab = sub || 'all';
+    if (activeTab === 'ads' || activeTab === 'catalog') {
+      filters.source = activeTab;
+      activeTab = 'all';
+    }
+
+    const q = (document.getElementById('globalSearch')?.value || '').trim();
+    const activeCur = K.commerce.getActiveCurrency();
+    const fmt = K.commerce.fmtCurrency;
+    const activeFilterCnt = getActiveFilterCount();
+    const cartCnt = KoraAdmin?.getMarketCartCount?.() || (K.state.marketCart || []).reduce((s, x) => s + Number(x.qty || 0), 0);
+    const rfqCnt = K.commerce?.getOpenRfqCount?.() || 0;
+    const ordCnt = K.commerce?.getActiveOrderCount?.() || 0;
+    const canSell = K.isOwner() || K.hasPerm('sellPrice') || K.hasPerm('banks');
+    const filterIconSvg = '<svg class="ic-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg>';
+
+    root.innerHTML = `
+      <div class="km-shell">
+        <header class="km-header">
+          <div class="km-head-row1">
+            <div class="km-search-box">
+              <span class="km-search-ico" aria-hidden="true">${K.ico('search', 'ic-xs')}</span>
+              <input id="kmSearchInput" type="search" class="km-search-inp" value="${K.esc(q)}" autocomplete="off"
+                placeholder="${K.esc(K.L('ምርት፣ መጠን ወይም ሻጭ ፈልግ...', 'Search products, specs, suppliers...'))}"
+                oninput="KoraCommercePdp.onMarketSearch(this.value)">
+              <button id="kmSearchClr" type="button" class="km-inline-btn" style="display:${q ? 'inline-flex' : 'none'};" aria-label="${K.esc(K.t('close'))}" onclick="KoraCommercePdp.clearMarketSearch()">${K.ico('close', 'ic-xs')}</button>
+              <span class="km-search-div" aria-hidden="true"></span>
+              <button type="button" class="km-inline-btn ${activeFilterCnt ? 'has-active' : ''}" aria-label="${K.esc(K.L('ማጣሪያ', 'Filters'))}" onclick="KoraCommercePdp.openFilterSheet()">
+                ${filterIconSvg}
+                ${activeFilterCnt ? `<span class="km-filter-dot">${activeFilterCnt}</span>` : ''}
+              </button>
+            </div>
+
+            <select class="km-cur-pill" aria-label="${K.esc(K.L('ምንዛሬ', 'Currency'))}" onchange="KoraCommerce.setDisplayCurrency(this.value)">
+              ${(K.commerce?.CURRENCIES || []).map((c) => `<option value="${c.code}" ${c.code === activeCur.code ? 'selected' : ''}>${c.code}</option>`).join('')}
+            </select>
+
+            <button type="button" class="km-cart-btn ${activeTab === 'cart' ? 'on' : ''}" aria-label="${K.esc(K.L('ቅርጫት', 'Cart'))}" onclick="Kora.ui.switchSubTab('${activeTab === 'cart' ? 'all' : 'cart'}')">
+              ${K.ico('market', 'ic-sm')}
+              ${cartCnt > 0 ? `<span class="km-cart-badge">${cartCnt > 99 ? '99+' : cartCnt}</span>` : ''}
+            </button>
+          </div>
+
+          <div class="km-head-row2">
+            <nav class="km-tabs" role="tablist" aria-label="${K.esc(K.L('የገበያ ክፍሎች', 'Marketplace Sections'))}">
+              <button type="button" role="tab" aria-selected="${activeTab === 'all'}" class="km-tab ${activeTab === 'all' ? 'active' : ''}" onclick="Kora.ui.switchSubTab('all')">
+                <span>${K.esc(K.L('ሁሉም', 'All'))}</span>
+              </button>
+              <button type="button" role="tab" aria-selected="${activeTab === 'rfqs'}" class="km-tab ${activeTab === 'rfqs' ? 'active' : ''}" onclick="Kora.ui.switchSubTab('rfqs')">
+                <span>${K.esc(K.L('ጅምላ / RFQ', 'Wholesale / RFQ'))}</span>
+                ${rfqCnt > 0 ? `<span class="km-tab-cnt">${rfqCnt}</span>` : ''}
+              </button>
+              <button type="button" role="tab" aria-selected="${activeTab === 'orders'}" class="km-tab ${activeTab === 'orders' ? 'active' : ''}" onclick="Kora.ui.switchSubTab('orders')">
+                <span>${K.esc(K.L('ትዕዛዞች', 'Orders'))}</span>
+                ${ordCnt > 0 ? `<span class="km-tab-cnt">${ordCnt}</span>` : ''}
+              </button>
+            </nav>
+
+            ${canSell ? `
+              <button type="button" class="km-role-toggle ${activeTab === 'manage' ? 'on' : ''}" onclick="Kora.ui.switchSubTab('${activeTab === 'manage' ? 'all' : 'manage'}')">
+                ${K.ico(activeTab === 'manage' ? 'check' : 'plus', 'ic-xs')}
+                <span>${K.esc(K.L('ሽያጭ / አስተዳድር', 'Sell / Manage'))}</span>
+              </button>` : ''}
+          </div>
+        </header>
+
+        <div id="kmContentSlot"></div>
+      </div>`;
+
+    const slot = document.getElementById('kmContentSlot');
+    if (!slot) return;
+
+    if (activeTab === 'rfqs') { K.commerce.renderRfqsTab(slot); return; }
+    if (activeTab === 'orders') { K.commerce.renderOrdersTab(slot); return; }
+    if (activeTab === 'cart') { K.commerce.renderCartPro(slot); return; }
+    if (activeTab === 'manage') { renderSellerStudioBody(slot); return; }
+
+    // Discovery Product Feed ('all')
+    const allSource = enrichListings('all');
+    const cats = Array.from(new Set(allSource.map((a) => (a.category || '').trim()).filter((c) => c && c !== '-')));
+    const activeCat = (K.state.categoryFilter && K.state.categoryFilter !== 'ALL' && cats.includes(K.state.categoryFilter)) ? K.state.categoryFilter : 'ALL';
+    const res = queryMarketplace({
+      sub: filters.source || 'all', query: q, category: activeCat,
+      availability: filters.availability, location: filters.location,
+      spec: filters.spec, priceBand: filters.priceBand, sortBy: filters.sortBy
+    });
+    const sig = `${filters.source}|${activeCat}|${q}|${filters.availability}|${filters.location}|${filters.spec}|${filters.priceBand}|${filters.sortBy}`;
+    if (sig !== lastSig) { lastSig = sig; pageLimit = 48; }
+
+    slot.innerHTML = `<div id="kmResultsGrid" class="km-grid">${buildProductCardsHtml(res.items, fmt)}</div>`;
   }
 
   function showSkeletonTransition(root, cb) {
@@ -778,17 +1393,54 @@
   const KoraCommercePdp = {
     levenshtein, fuzzyMatchScore, getLiveStockStatus, extractTechnicalSpecs,
     getListingReviews, getReviewSummary, hasVerifiedPurchase, submitReview, getSellerTrustProfile,
-    enrichListings, queryMarketplace, estimateOrderFreight,
+    enrichListings, queryMarketplace, estimateOrderFreight, buildCategoryPlaceholderSvg,
     openExpressCheckout, recalcExpressFreight, confirmExpressCheckout,
     openPdpSheet, closePdpSheet, renderPdpSheet, openReviewModal,
+    openFilterSheet, closeFilterSheet, renderFilterSheet,
     renderMarketplaceView, showSkeletonTransition,
     isPdpOpen() { return Boolean(pdpState.open); },
-    toggleFilterPanel() { filters.showFilterBar = !filters.showFilterBar; K.vib(10); K.ui?.renderView?.(); },
-    setFilter(k, v) { filters[k] = v; K.vib(10); K.ui?.renderView?.(); },
-    resetFilters() {
-      filters.availability = 'ALL'; filters.location = 'ALL'; filters.spec = 'ALL'; filters.priceBand = 'ALL'; filters.sortBy = 'RELEVANCE';
+    isFilterOpen() { return Boolean(filters.showFilterBar); },
+    toggleFilterPanel() { if (filters.showFilterBar) closeFilterSheet(); else openFilterSheet(); K.vib(10); },
+    setFilter(k, v, fromSheet = false) {
+      filters[k] = v; K.vib(10);
+      if (fromSheet) { renderFilterSheet(); if (!patchMarketResults()) K.ui?.renderView?.(); }
+      else K.ui?.renderView?.();
+    },
+    setCategoryInSheet(cat) {
+      K.state.categoryFilter = cat || 'ALL';
+      K.vib(10);
+      renderFilterSheet();
+      if (!patchMarketResults()) K.ui?.renderView?.();
+    },
+    resetFilters(fromSheet = false) {
+      filters.source = 'all'; filters.availability = 'ALL'; filters.location = 'ALL';
+      filters.spec = 'ALL'; filters.priceBand = 'ALL'; filters.sortBy = 'RELEVANCE';
       K.state.categoryFilter = 'ALL';
+      if (fromSheet) renderFilterSheet();
       K.ui?.renderView?.();
+    },
+    onMarketSearch(val) {
+      const gs = document.getElementById('globalSearch');
+      if (gs) gs.value = val;
+      if (searchDebounce) clearTimeout(searchDebounce);
+      searchDebounce = setTimeout(() => {
+        if (K.state.activeSubTab?.market && !['all', 'ads', 'catalog'].includes(K.state.activeSubTab.market)) {
+          K.state.activeSubTab.market = 'all';
+          K.ui?.renderView?.();
+          const inp = document.getElementById('kmSearchInput');
+          if (inp) { inp.focus(); inp.setSelectionRange?.(val.length, val.length); }
+          return;
+        }
+        if (!patchMarketResults()) K.ui?.renderView?.();
+      }, 150);
+    },
+    clearMarketSearch() {
+      const inp = document.getElementById('kmSearchInput');
+      const gs = document.getElementById('globalSearch');
+      if (inp) inp.value = '';
+      if (gs) gs.value = '';
+      if (!patchMarketResults()) K.ui?.renderView?.();
+      inp?.focus();
     },
     setPdpQty(v) { pdpState.qty = Math.max(1, Number(v || 1)); renderPdpSheet(); },
     setPdpUom(u) { pdpState.uom = String(u || 'PCS'); renderPdpSheet(); },
@@ -818,7 +1470,7 @@
       K.ui?.closeModal(); openPdpSheet(listingId);
       K.ui?.toast(K.t('savedOk'), 'ok');
     },
-    loadMore() { pageLimit += 48; K.vib(10); K.ui?.renderView?.(); }
+    loadMore() { pageLimit += 48; K.vib(10); if (!patchMarketResults()) K.ui?.renderView?.(); }
   };
 
   K.commercePdp = KoraCommercePdp;

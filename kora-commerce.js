@@ -1384,10 +1384,10 @@
       root.innerHTML = `<div class="card" style="text-align:center;color:var(--rose);padding:24px;">${K.esc(K.t('hiddenVal'))}</div>`;
       return;
     }
+    if (global.KoraCommercePdp) { global.KoraCommercePdp.renderMarketplaceView(sub || 'all', root); return; }
     if (sub === 'cart') { renderCartPro(root); return; }
     if (sub === 'rfqs') { renderRfqsTab(root); return; }
     if (sub === 'orders') { renderOrdersTab(root); return; }
-    if (global.KoraCommercePdp) { global.KoraCommercePdp.renderMarketplaceView(sub, root); return; }
 
     try {
       sweepExpiredReservations();
@@ -1502,6 +1502,7 @@
       K.ui?.renderAll?.(); K.ui?.toast(`${r.subOrder.subOrderNo} ➔ ${nextSt}`, 'ok');
     },
     loadMore() { mktPageLimit += 48; K.vib(10); K.ui?.renderView?.(); },
+    renderRfqsTab, renderOrdersTab, renderCartPro,
     renderMarket
   };
 
