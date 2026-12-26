@@ -7,7 +7,7 @@
   'use strict';
 
   const CONFIG = {
-    VERSION: 'v47',
+    VERSION: 'v50',
     SUPABASE_URL: 'https://dawnjbtjcpkxowxwucqm.supabase.co',
     SUPABASE_ANON_KEY: 'sb_publishable_Fm6k5BTjEScJbz-4p4SwJA_TGK8uPV6',
     NOTIFY_FUNCTION: 'kora-notify',
@@ -118,7 +118,7 @@
       sEntry: 'መመዝገቢያ', sTally: 'ቆጠራ', sStock: 'መዝገብ', sMap: 'ካርታ', sAlerts: 'ማስጠንቀቂያ',
       sMarketAll: 'ሁሉም', sMarketAds: 'ማስታወቂያዎች', sMarketCatalog: 'ክምችት', sMarketRfqs: 'ድርድር (RFQ)', sMarketOrders: 'ትዕዛዞች', sMarketCart: 'ቅርጫት',
       sTickets: 'ቲኬቶች', sFreeCount: 'ነጻ ቆጠራ', sAudit: 'ኦዲት', sHistory: 'ታሪክ',
-      sGatePass: 'መውጫ ፈቃድ', sLoadBoard: 'የጭነት ገበያ', sOrders: 'ትዕዛዞች', sLiveMap: 'ቀጥታ ካርታ', sFleet: 'ተሽከርካሪ',
+      sGatePass: 'መውጫ ፈቃድ', sLoadBoard: 'የጭነት ገበያ', sDriverMode: 'ሹፌር', sOrders: 'ትዕዛዞች', sLiveMap: 'ቀጥታ ካርታ', sFleet: 'ተሽከርካሪ',
       mItems: 'ዕቃዎች', mBranches: 'ቅርንጫፎች', mBanks: 'ባንኮች እና ካዝና', mSuppliers: 'አቅራቢዎች',
       mCustomers: 'ደንበኞች', mExpenses: 'ወጪዎች', mMarket: 'ገበያ', mUsers: 'ሰራተኞች',
       mChannels: 'መልዕክቶች', mApprovals: 'ማጽደቂያዎች', mPlatform: 'የፕላትፎርም ማዕከል', mErp: 'ቁጥጥር እና ኦዲት', mNextGen: 'ዘመናዊ መሣሪያዎች',
@@ -188,7 +188,7 @@
       sEntry: 'Fast Entry', sTally: 'Tally', sStock: 'Ledger', sMap: 'Rack Map', sAlerts: 'Alerts',
       sMarketAll: 'All', sMarketAds: 'Posted Ads', sMarketCatalog: 'Catalog', sMarketRfqs: 'RFQ', sMarketOrders: 'Orders', sMarketCart: 'Cart',
       sTickets: 'Tickets', sFreeCount: 'Free Count', sAudit: 'Audit', sHistory: 'History',
-      sGatePass: 'Gate Pass', sLoadBoard: 'Load Board', sOrders: 'Orders', sLiveMap: 'Live Map', sFleet: 'Fleet',
+      sGatePass: 'Gate Pass', sLoadBoard: 'Load Board', sDriverMode: 'Driver', sOrders: 'Orders', sLiveMap: 'Live Map', sFleet: 'Fleet',
       mItems: 'Catalog', mBranches: 'Branches', mBanks: 'Banks & Cash', mSuppliers: 'Suppliers',
       mCustomers: 'Customers', mExpenses: 'Expenses', mMarket: 'Market', mUsers: 'Team',
       mChannels: 'Channels', mApprovals: 'Approvals', mPlatform: 'Platform Hub', mErp: 'ERP Control', mNextGen: 'Next-Gen Tools',
@@ -558,7 +558,7 @@
       },
       cfg: {
         calendar: 'ET',
-        vat: false, expiry: true, crossDock: true, counter: true, modMarket: true, modCommercePro: true, platformCommissionPct: 2.5,
+        vat: false, expiry: true, crossDock: true, counter: true, modMarket: true, modCommercePro: true, platformCommissionPct: 2.5, freightCommissionPct: 5,
         modDispatch: true, modFreightBoard: true, modPlatformPro: true, modTransfer: true, modGatePass: true, modShift: true, modSupplierForm: true,
         modMetal: false, autoDimSym: false, showPadField: true, showDriverField: true, showKgField: false, showNoteField: true
       },
@@ -638,6 +638,7 @@
       displayCurrency: 'ETB',
       fxRates: { ETB: 1, USD: 128, EUR: 138, KES: 0.99, AED: 34.85 },
       mktListings: [],
+      mktReviews: [],
       mktRfqs: [],
       mktParentOrders: [],
       mktSubOrders: [],
@@ -651,6 +652,8 @@
       frtBids: [],
       frtTelemetry: [],
       frtEpodRecords: [],
+      frtGeofenceEvents: [],
+      frtOfflineQueue: [],
       stockReservations: [],
       outboxEvents: [],
       marketAds: [],
@@ -735,7 +738,7 @@
     ['branches', 'racks', 'banks', 'users', 'suppliers', 'customers', 'inventory', 'warehouseLedger',
      'salesLedger', 'purchasesLedger', 'creditLedger', 'cashLedger', 'bankTransfers', 'quotations', 'expensesLedger', 'pendingApprovals',
      'pendingFinanceDeliveries', 'branchTransfers', 'gatePasses', 'shifts', 'dispatchOrders', 'fleet',
-     'mktListings', 'mktRfqs', 'mktParentOrders', 'mktSubOrders', 'finLedgerAccounts', 'finLedgerEntries', 'finPayoutBatches', 'mktDisputes', 'frtCarriers', 'frtLoads', 'frtBids', 'frtTelemetry', 'frtEpodRecords', 'stockReservations', 'outboxEvents', 'marketAds', 'marketCart', 'channels', 'auditLogs', 'ftRefs', 'padVoids', 'damagedStock', 'handovers',
+     'mktListings', 'mktReviews', 'mktRfqs', 'mktParentOrders', 'mktSubOrders', 'finLedgerAccounts', 'finLedgerEntries', 'finPayoutBatches', 'mktDisputes', 'frtCarriers', 'frtLoads', 'frtBids', 'frtTelemetry', 'frtEpodRecords', 'frtGeofenceEvents', 'frtOfflineQueue', 'stockReservations', 'outboxEvents', 'marketAds', 'marketCart', 'channels', 'auditLogs', 'ftRefs', 'padVoids', 'damagedStock', 'handovers',
      'commissions', 'geoLogs', 'gridViews', 'runtimeErrors'].forEach((k) => {
       if (!Array.isArray(merged[k])) merged[k] = def[k];
     });
@@ -1842,13 +1845,62 @@
   // Auto-sync offline queue when network reconnects
   global.addEventListener('online', () => { api.syncQueue().catch(() => {}); });
 
+  // Unified Bilingual Error Dictionary (Zero raw internal codes exposed to end-users!)
+  const ERROR_DICT = {
+    INSUFFICIENT_STOCK:        ['በመጋዘን ውስጥ በቂ ዕቃ የለም', 'Insufficient stock available'],
+    ITEM_NOT_FOUND:            ['ዕቃው አልተገኘም', 'Item not found'],
+    LISTING_NOT_FOUND:         ['የገበያ ምርቱ አልተገኘም', 'Marketplace listing not found'],
+    NOT_FOUND:                 ['የተጠየቀው መዝገብ አልተገኘም', 'Requested record not found'],
+    EMPTY_CART:                ['ቅርጫቱ ባዶ ነው — መጀመሪያ ዕቃ ይጨምሩ', 'Cart is empty — add items first'],
+    INVALID_QTY:               ['ትክክለኛ ብዛት ያስገቡ (ከዜሮ በላይ)', 'Please enter a valid quantity greater than zero'],
+    INVALID_PRICE:             ['ትክክለኛ ዋጋ ያስገቡ', 'Please enter a valid price'],
+    INVALID_RATING:            ['ከ1 እስከ 5 ኮከብ ይምረጡ', 'Please select a rating between 1 and 5'],
+    INVALID_BID_AMOUNT:        ['ትክክለኛ የጨረታ ዋጋ ያስገቡ', 'Please enter a valid bid amount'],
+    CREDIT_LIMIT_EXCEEDED:     ['የደንበኛው የዱቤ ገደብ ሞልቷል', 'Customer credit limit exceeded'],
+    BUYER_REQUIRED_FOR_CREDIT: ['ለB2B ዱቤ የደንበኛ ስም መምረጥ ግዴታ ነው', 'Select a verified customer for B2B credit'],
+    CONCURRENT_MODIFICATION:   ['ይህ መዝገብ በሌላ ተጠቃሚ ተቀይሯል — ገጹን አድሰው ይሞክሩ', 'Record updated by another user — refresh and retry'],
+    ILLEGAL_STATE_TRANSITION:  ['ይህን እርምጃ በአሁኑ የትዕዛዝ ሁኔታ መፈጸም አይቻልም', 'Action not allowed in the current order state'],
+    RFQ_EXPIRED:               ['የዋጋ ድርድሩ ጊዜ አልፏል — አዲስ RFQ ይላኩ', 'Quote has expired — please request a new RFQ'],
+    RFQ_CLOSED:                ['ይህ የዋጋ ድርድር ቀድሞ ተዘግቷል', 'This RFQ is already closed'],
+    LOAD_ALREADY_TAKEN:        ['ይህ ጭነት ቀድሞ በሌላ አጓጓዥ ተይዟል', 'This load was just booked by another carrier'],
+    LOAD_NOT_OPEN:             ['ይህ ጭነት ለምደባ ክፍት አይደለም', 'Load is no longer open'],
+    LOAD_NOT_ASSIGNED:         ['መጀመሪያ አጓጓዥ/ሹፌር ይመድቡ', 'Assign a carrier/driver first'],
+    LOAD_NOT_IN_TRANSIT:       ['ጭነቱ በጉዞ ላይ አይደለም', 'Load is not currently in transit'],
+    BID_NOT_OPEN:              ['ይህ ጨረታ ቀድሞ ተዘግቷል', 'This bid is no longer open'],
+    CARRIER_NOT_FOUND:         ['አጓጓዡ አልተገኘም', 'Carrier not found'],
+    VEHICLE_NOT_FOUND:         ['ተሽከርካሪው አልተገኘም', 'Vehicle not found'],
+    CARRIER_KYC_REQUIRED:      ['አጓጓዡ መጀመሪያ KYC ማረጋገጫ ማግኘት አለበት', 'Carrier KYC verification is required'],
+    INVALID_OTP:               ['የተሳሳተ የርክክብ OTP / QR ኮድ ነው', 'Invalid delivery OTP / QR code'],
+    EPOD_PROOF_REQUIRED:       ['ጉዞው አይዘጋም — የገዢ OTP/QR ወይም የተረጋገጠ ማስረጃ ያስፈልጋል', 'Cannot close trip without verified e-POD proof'],
+    SPLIT_EXCEEDS_ESCROW:      ['የክፍፍሉ ድምር በEscrow ከተያዘው ገንዘብ መብለጥ አይችልም', 'Split total exceeds held Escrow balance'],
+    DISPUTE_NOT_OPEN:          ['ይህ ክርክር ቀድሞ ተፈቷል', 'This dispute is already resolved'],
+    NO_PAYABLE_BALANCES:       ['ለክፍያ የደረሰ የሻጭ ወይም የአጓጓዥ ሂሳብ የለም', 'No payable balances ready for disbursement'],
+    FORBIDDEN:                 ['ይህን ድርጊት ለመፈጸም ፈቃድ የለዎትም', 'You do not have permission for this action'],
+    PORTAL_FORBIDDEN:          ['ወደዚህ ፖርታል ለመግባት ፈቃድ የለዎትም', 'Not authorized for this portal']
+  };
+
+  function formatError(code, ctx = {}) {
+    const key = String(code || '').trim();
+    const pair = ERROR_DICT[key];
+    const base = pair ? L(pair[0], pair[1]) : L('ያልተጠበቀ ስህተት ተከስቷል — እንደገና ይሞክሩ', 'Unexpected error — please try again');
+    const extras = [];
+    if (ctx?.item) extras.push(String(ctx.item));
+    if (ctx?.available !== undefined && key === 'INSUFFICIENT_STOCK') {
+      extras.push(`${L('ቀሪ', 'Avail')}: ${fmtNum(ctx.available)}`);
+    }
+    if (ctx?.remainingLimit !== undefined && key === 'CREDIT_LIMIT_EXCEEDED') {
+      extras.push(`${L('ቀሪ ገደብ', 'Limit left')}: ${fmtMoney(ctx.remainingLimit)}`);
+    }
+    return extras.length ? `${base} (${extras.join(' · ')})` : base;
+  }
+
   // Expose unified Kora namespace
   global.Kora = {
     CONFIG, PRESETS, AM_VOICE_WORDS, I18N, SVG_PATHS,
     get state() { return state; },
     set state(v) { state = v; invalidateCaches(); },
     createDefaultState, loadState, saveState, flushSaveState, invalidateCaches, mapCloudBootstrapToState, recordRuntimeError,
-    ico, t, L, esc, escJs, sameId, uuid,
+    ico, t, L, formatError, esc, escJs, sameId, uuid,
     round2, round4, fmtNum, fmtMoney, fmtDateDisplay,
     todayEatIso, nowEatTime, getWeekStartEat, toEthiopianDateStr,
     docNumInt, formatSmartDim, onSmartDimInput, compareItemsSmart, parseLtzInfo,

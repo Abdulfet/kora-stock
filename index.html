@@ -555,7 +555,7 @@
           <div id="drawerUserName" style="font-size:12.5px;font-weight:900;"></div>
           <div id="drawerUserRole" class="muted-sm" style="color:var(--teal);"></div>
         </div>
-        <span class="pill mono">v47</span>
+        <span class="pill mono">v50</span>
       </div>
       <button type="button" id="btnLogout" class="btn danger sm" onclick="Kora.ui.doLogout()"></button>
     </div>
@@ -653,7 +653,9 @@
   <script src="./kora-admin.js"></script>
   <script src="./kora-escrow.js"></script>
   <script src="./kora-commerce.js"></script>
+  <script src="./kora-commerce-pdp.js"></script>
   <script src="./kora-freight.js"></script>
+  <script src="./kora-freight-driver.js"></script>
   <script src="./kora-platform.js"></script>
 
   <script>
@@ -1341,6 +1343,7 @@
         ],
         dispatch: [
           { k: 'board', lbl: K.t('sLoadBoard'), show: K.state.cfg.modFreightBoard !== false, badge: window.KoraFreight?.getOpenBoardCount?.() || 0 },
+          { k: 'driver', lbl: K.t('sDriverMode'), show: K.state.cfg.modFreightBoard !== false, badge: window.KoraDriver?.getOfflineQueueCount?.() || 0 },
           { k: 'gatepass', lbl: K.t('sGatePass'), show: K.state.cfg.modGatePass !== false },
           { k: 'orders', lbl: K.t('sOrders'), show: true },
           { k: 'map', lbl: K.t('sLiveMap'), show: true },
@@ -1387,7 +1390,7 @@
       else if (main === 'warehouse') KoraOps.renderWarehouse(sub, root);
       else if (main === 'market') (K.state.cfg.modCommercePro !== false && window.KoraCommerce ? KoraCommerce.renderMarket(sub, root) : KoraAdmin.renderMarket(sub, root));
       else if (main === 'tally') KoraOps.renderTally(sub, root);
-      else if (main === 'dispatch') (sub === 'board' && K.state.cfg.modFreightBoard !== false && window.KoraFreight ? KoraFreight.renderLoadBoard(root) : KoraOps.renderDispatch(sub, root));
+      else if (main === 'dispatch') (sub === 'board' && K.state.cfg.modFreightBoard !== false && window.KoraFreight ? KoraFreight.renderLoadBoard(root) : (sub === 'driver' && K.state.cfg.modFreightBoard !== false && window.KoraDriver ? KoraDriver.renderDriverCockpit(root) : KoraOps.renderDispatch(sub, root)));
       else if (main.startsWith('setup:')) KoraAdmin.renderSetupPage(main.slice(6), root);
       if (routeChanged && root && main !== 'tally') {
         root.classList.remove('ks-anim');
@@ -1470,6 +1473,7 @@
         document.getElementById('pickerModal')?.classList.contains('open') ||
         document.getElementById('mainModal')?.classList.contains('open') ||
         document.getElementById('drawer')?.classList.contains('open') ||
+        window.KoraCommercePdp?.isPdpOpen?.() ||
         KoraGrid?.isOpen() ||
         K.state.activeMainTab === 'tally' ||
         searchOpen
@@ -1497,7 +1501,8 @@
         if (topModal?.id === 'pickerModal') { closePicker(); return; }
         if (topModal?.id === 'mainModal') { closeModal(); return; }
         if (document.getElementById('drawer')?.classList.contains('open')) { closeDrawer(); return; }
-        if (KoraGrid?.isOpen()) { KoraGrid.close(); return; }
+        if (window.KoraCommercePdp?.isPdpOpen?.()) { window.KoraCommercePdp.closePdpSheet(); return; }
+      if (KoraGrid?.isOpen()) { KoraGrid.close(); return; }
         if (searchOpen) { K.ui.closeSearch(); return; }
       }
       if (e.key === 'Tab' && topModal) {
@@ -1654,7 +1659,7 @@
           if (!nw) return;
           nw.addEventListener('statechange', () => {
             if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-              document.getElementById('swUpdateTxt').textContent = K.L('አዲስ እትም (v47) ዝግጁ ነው', 'New version (v47) ready');
+              document.getElementById('swUpdateTxt').textContent = K.L('አዲስ እትም (v50) ዝግጁ ነው', 'New version (v50) ready');
               document.getElementById('swUpdateBar').classList.add('show');
             }
           });

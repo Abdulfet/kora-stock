@@ -586,7 +586,7 @@
       const ref = document.getElementById('pbRef')?.value || '';
       K.ui?.verifyPin?.(true, () => {
         const r = executePayoutBatch({ gateway: gw, bankRef: ref });
-        if (!r.ok) { K.ui?.toast(r.error, 'err'); return; }
+        if (!r.ok) { K.ui?.toast(K.formatError(r.error, r), 'err'); return; }
         K.ui?.closeModal(); K.ui?.renderAll?.();
         K.ui?.toast(`${r.batch.batchNo} (${K.fmtMoney(r.batch.totalEtb)}) ✓`, 'ok');
       });
@@ -598,12 +598,12 @@
         carrierReleaseEtb: Number(document.getElementById('drCar')?.value || 0),
         resolutionNote: document.getElementById('drNote')?.value || ''
       });
-      if (!r.ok) { K.ui?.toast(r.error, 'err'); return; }
+      if (!r.ok) { K.ui?.toast(K.formatError(r.error, r), 'err'); return; }
       K.ui?.closeModal(); K.ui?.renderAll?.(); K.ui?.toast(`${r.dispute.caseNo} — ${r.dispute.status}`, 'ok');
     },
     toggleKycUI(carId) {
       const r = toggleCarrierKyc(carId);
-      if (!r.ok) { K.ui?.toast(r.error, 'err'); return; }
+      if (!r.ok) { K.ui?.toast(K.formatError(r.error, r), 'err'); return; }
       K.ui?.renderView?.(); K.ui?.toast(K.t('savedOk'), 'ok');
     },
     switchPortalUI(portalKey) {

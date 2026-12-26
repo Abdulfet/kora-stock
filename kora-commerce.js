@@ -44,6 +44,7 @@
   let mktPageLimit = 48;
   let lastMktSig = '';
   let orderCfgDraft = null;
+  let checkoutDraftKey = '';
 
   // ---------------------------------------------------------------------------
   // 1. Multi-Currency & FX Helpers (Minor-Unit Safe)
@@ -168,6 +169,8 @@
       leadTimeHrs: Number(listing.leadTimeHrs ?? 24),
       stock: K.round4(avail),
       seller: listing.seller || K.getOrgName(),
+      location: listing.location || '',
+      specs: listing.specs && typeof listing.specs === 'object' ? { ...listing.specs } : {},
       phone: listing.phone || '',
       telegram: listing.telegram || '',
       photoRef: listing.photoRef || ''
@@ -305,7 +308,7 @@
   // ---------------------------------------------------------------------------
   // 5. Publish Catalog Item to Marketplace Pro Modal (Alibaba Tiered Pricing)
   // ---------------------------------------------------------------------------
-  function publishItemListing({ itemId, visibility = 'PUBLIC_MARKET', titleAm, titleEn = '', baseUom = 'PCS', moq = 1, basePrice = 0, incoterm = 'LOCAL_DELIVERY', leadTimeHrs = 24, tiers = [] }) {
+  function publishItemListing({ itemId, visibility = 'PUBLIC_MARKET', titleAm, titleEn = '', baseUom = 'PCS', moq = 1, basePrice = 0, incoterm = 'LOCAL_DELIVERY', leadTimeHrs = 24, tiers = [], specs = {}, location = '' }) {
     const it = (K.state.inventory || []).find((x) => K.sameId(x.id, itemId));
     if (!it) return { ok: false, error: 'ITEM_NOT_FOUND' };
     if (!Array.isArray(K.state.mktListings)) K.state.mktListings = [];
@@ -328,6 +331,13 @@
       incoterm: INCOTERMS.some((x) => x.code === incoterm) ? incoterm : 'LOCAL_DELIVERY',
       leadTimeHrs: Math.max(0, Number(leadTimeHrs ?? 24)),
       tiers: cleanTiers,
+      specs: specs && typeof specs === 'object' ? {
+        size: String(specs.size || '').trim(),
+        thickness: String(specs.thickness || '').trim(),
+        grade: String(specs.grade || '').trim(),
+        batch: String(specs.batch || '').trim()
+      } : {},
+      location: String(location || '').trim(),
       isActive: true,
       updatedAt: Date.now()
     };
@@ -412,6 +422,17 @@
           <div><label class="lbl">${K.esc(K.L('ደረጃ 2 ዝቅተኛ ብዛት', 'Tier 2 Min Qty'))}</label><input id="pubT2Q" type="number" min="2" class="inp sm mono" value="${t2.minQty}"></div>
           <div><label class="lbl">${K.esc(K.L('ደረጃ 2 ዋጋ (ETB)', 'Tier 2 Price'))}</label><input id="pubT2P" type="number" min="0" step="any" class="inp sm mono" value="${t2.unitPrice}"></div>
         </div>
+      </div>
+      <div class="sub-card">
+        <b style="font-size:12px;color:var(--teal);">${K.esc(K.L('ቴክኒካል ዝርዝሮች (Specs)', 'Technical Specs (B2B)'))}</b>
+        <div class="grid-2">
+          <div><label class="lbl">${K.esc(K.L('መጠን / ልኬት', 'Size'))}</label><input id="pubSpSize" class="inp sm" value="${K.esc(ex?.specs?.size || '')}" placeholder="40×40mm"></div>
+          <div><label class="lbl">${K.esc(K.L('ውፍረት', 'Thickness'))}</label><input id="pubSpThk" class="inp sm" value="${K.esc(ex?.specs?.thickness || '')}" placeholder="2.0mm"></div>
+        </div>
+        <div class="grid-2">
+          <div><label class="lbl">${K.esc(K.L('ዓይነት / Grade', 'Grade'))}</label><input id="pubSpGrd" class="inp sm" value="${K.esc(ex?.specs?.grade || '')}" placeholder="Q235 / Grade A"></div>
+          <div><label class="lbl">${K.esc(K.L('ባች / ሎት', 'Batch / Lot'))}</label><input id="pubSpBat" class="inp sm" value="${K.esc(ex?.specs?.batch || '')}" placeholder="LOT-2026"></div>
+        </div>
       </div>`, `
       <button type="button" class="btn muted" onclick="Kora.ui.closeModal()">${K.esc(K.t('cancel'))}</button>
       <button type="button" class="btn teal" onclick="KoraCommerce.savePublishModal()">${K.esc(K.L('አሳትም', 'Publish'))}</button>`);
@@ -434,9 +455,15 @@
       baseUom: document.getElementById('pubUom')?.value || 'PCS',
       visibility: document.getElementById('pubVis')?.value || 'PUBLIC_MARKET',
       incoterm: document.getElementById('pubInco')?.value || 'LOCAL_DELIVERY',
-      tiers
+      tiers,
+      specs: {
+        size: document.getElementById('pubSpSize')?.value || '',
+        thickness: document.getElementById('pubSpThk')?.value || '',
+        grade: document.getElementById('pubSpGrd')?.value || '',
+        batch: document.getElementById('pubSpBat')?.value || ''
+      }
     });
-    if (!res.ok) { K.ui?.toast(res.error || 'Error', 'err'); return; }
+    if (!res.ok) { K.ui?.toast(K.formatError(res.error, res), 'err'); return; }
     K.ui?.closeModal(); K.ui?.renderView?.(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
 
@@ -1057,7 +1084,7 @@
       validHours: Number(document.getElementById('rfqHrs')?.value || 48),
       note: document.getElementById('rfqNote')?.value || ''
     });
-    if (!res.ok) { K.ui?.toast(res.error || 'Error', 'err'); return; }
+    if (!res.ok) { K.ui?.toast(K.formatError(res.error, res), 'err'); return; }
     K.ui?.closeModal(); K.ui?.renderSubTabs?.(); K.ui?.switchSubTab?.('rfqs');
     K.ui?.toast(`${res.rfq.rfqNo} — ${K.t('savedOk')}`, 'ok');
   }
@@ -1103,6 +1130,7 @@
   function openCheckoutModal() {
     const cart = Array.isArray(K.state.marketCart) ? K.state.marketCart : [];
     if (!cart.length) return;
+    checkoutDraftKey = 'cartck_' + K.uuid();
     const grand = K.round2(cart.reduce((s, x) => s + Number(x.qty || 0) * ((x.bulkPrice > 0 && x.qty >= (x.bulkMin || 10)) ? x.bulkPrice : x.basePrice), 0));
     const custOpts = (K.state.customers || []).map((c) => `<option value="${K.esc(c.name)}">`).join('');
 
@@ -1131,28 +1159,82 @@
         <input id="ckBuyer" class="inp sm" list="ckCustDL" value="${K.esc(K.curUser?.()?.name || '')}"><datalist id="ckCustDL">${custOpts}</datalist>
         <div class="grid-2">
           <div><label class="lbl">${K.esc(K.t('dropoff'))}</label><input id="ckAddr" class="inp sm" placeholder="${K.esc(K.L('ቦሌ / አድራሻ', 'Bole / Delivery Address'))}"></div>
-          <div><label class="lbl">${K.esc(K.t('transportCost'))} (ETB)</label><input id="ckFrt" type="number" min="0" step="any" class="inp sm mono" value="0"></div>
+          <div><label class="lbl">${K.esc(K.t('transportCost'))} (ETB)</label><input id="ckFrt" type="number" min="0" step="any" class="inp sm mono" value="${global.KoraCommercePdp ? global.KoraCommercePdp.estimateOrderFreight(cart, 15).estimatedRateEtb : 0}"></div>
         </div>
       </div>`, `
       <button type="button" class="btn muted" onclick="Kora.ui.closeModal()">${K.esc(K.t('cancel'))}</button>
-      <button type="button" class="btn teal" onclick="KoraCommerce.confirmCheckoutModal()">${K.ico('shield', 'ic-xs')}<span>${K.esc(K.L('ትዕዛዝ አረጋግጥ', 'Confirm Order'))}</span></button>`);
+      <button type="button" class="btn teal" onclick="KoraCommerce.confirmCheckoutModal(this)">${K.ico('shield', 'ic-xs')}<span>${K.esc(K.L('ትዕዛዝ አረጋግጥ', 'Confirm Order'))}</span></button>`);
   }
 
-  function confirmCheckoutModal() {
-    const res = checkoutCart({
-      paymentMode: document.getElementById('ckMode')?.value || 'ESCROW',
-      gateway: document.getElementById('ckGw')?.value || 'TELEBIRR',
-      buyerName: document.getElementById('ckBuyer')?.value || '',
-      deliveryAddress: document.getElementById('ckAddr')?.value || '',
-      dueDate: document.getElementById('ckDue')?.value || K.todayEatIso(14),
-      freightEtb: Number(document.getElementById('ckFrt')?.value || 0)
+  function confirmCheckoutModal(btn = null) {
+    K.ui?.withBusy(btn, async () => {
+      const res = checkoutCart({
+        paymentMode: document.getElementById('ckMode')?.value || 'ESCROW',
+        gateway: document.getElementById('ckGw')?.value || 'TELEBIRR',
+        buyerName: document.getElementById('ckBuyer')?.value || '',
+        deliveryAddress: document.getElementById('ckAddr')?.value || '',
+        dueDate: document.getElementById('ckDue')?.value || K.todayEatIso(14),
+        freightEtb: Number(document.getElementById('ckFrt')?.value || 0),
+        idempotencyKey: checkoutDraftKey || ('cartck_' + K.uuid())
+      });
+      if (!res.ok) {
+        K.ui?.toast(K.formatError(res.error, res), 'err');
+        return;
+      }
+      checkoutDraftKey = '';
+      K.ui?.closeModal(); K.ui?.renderBottomNav?.(); K.ui?.renderSubTabs?.(); K.ui?.switchSubTab?.('orders');
+      K.ui?.toast(`${res.parentOrder.orderNo} (${res.subOrders.length}) — ${K.t('savedOk')}`, 'ok');
     });
-    if (!res.ok) {
-      K.ui?.toast(`${res.error}${res.item ? ': ' + res.item : ''}`, 'err');
-      return;
-    }
-    K.ui?.closeModal(); K.ui?.renderBottomNav?.(); K.ui?.renderSubTabs?.(); K.ui?.switchSubTab?.('orders');
-    K.ui?.toast(`${res.parentOrder.orderNo} (${res.subOrders.length}) — ${K.t('savedOk')}`, 'ok');
+  }
+
+  function buildSubOrderInvoiceHtml(s) {
+    return `
+      <div style="background:#fff;color:#0f172a;padding:22px;font-family:system-ui,Arial,sans-serif;max-width:740px;margin:0 auto;">
+        <div style="display:flex;justify-content:space-between;border-bottom:2.5px solid #0d9488;padding-bottom:10px;margin-bottom:14px;">
+          <div>
+            <div style="font-size:18px;font-weight:900;">${K.esc(s.sellerName)}</div>
+            <div style="font-size:11px;color:#0d9488;font-weight:800;">${K.esc(K.L('የገበያ ንግድ ኢንቮይስ (COMMERCIAL INVOICE)', 'COMMERCIAL TAX INVOICE · TRADE ASSURANCE'))}</div>
+          </div>
+          <div style="text-align:right;font-family:monospace;font-size:12px;">
+            <b>INV: ${K.esc(s.subOrderNo)}</b><br>
+            ${K.esc(K.fmtDateDisplay(s.date))} · ${K.esc(s.currency)} (FX ${s.fxRateSnapshot})
+          </div>
+        </div>
+        <div style="font-size:12px;margin-bottom:12px;display:flex;justify-content:space-between;">
+          <div><b>${K.esc(K.L('ገዢ', 'Bill To'))}:</b> ${K.esc(s.buyerName)}<br><span style="color:#475569;">${K.esc(s.deliveryAddress || '-')}</span></div>
+          <div style="text-align:right;"><b>${K.esc(K.L('ክፍያ', 'Settlement'))}:</b> ${K.esc(s.paymentMode)}<br><span style="color:#0d9488;font-weight:800;">${K.esc(s.state)}</span></div>
+        </div>
+        <table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:12px;">
+          <thead><tr style="background:#f1f5f9;">
+            <th style="border:1px solid #cbd5e1;padding:7px;text-align:left;">${K.esc(K.L('ዕቃ', 'Item'))}</th>
+            <th style="border:1px solid #cbd5e1;padding:7px;text-align:right;">${K.esc(K.t('qty'))}</th>
+            <th style="border:1px solid #cbd5e1;padding:7px;text-align:right;">${K.esc(K.t('unitPrice'))}</th>
+            <th style="border:1px solid #cbd5e1;padding:7px;text-align:right;">${K.esc(K.L('ድምር', 'Total'))}</th>
+          </tr></thead>
+          <tbody>
+            ${(s.lines || []).map((l) => `<tr>
+              <td style="border:1px solid #cbd5e1;padding:7px;">${K.esc(l.title)}</td>
+              <td style="border:1px solid #cbd5e1;padding:7px;text-align:right;font-family:monospace;">${K.fmtNum(l.qty)} ${K.esc(l.unit || '')}</td>
+              <td style="border:1px solid #cbd5e1;padding:7px;text-align:right;font-family:monospace;">${K.esc(fmtCurrency(l.unitPriceEtb, s.currency))}</td>
+              <td style="border:1px solid #cbd5e1;padding:7px;text-align:right;font-family:monospace;">${K.esc(fmtCurrency(l.lineTotalEtb, s.currency))}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+        <div style="margin-left:auto;max-width:290px;font-size:12.5px;font-family:monospace;">
+          <div style="display:flex;justify-content:space-between;padding:4px 0;"><span>Subtotal:</span><span>${K.esc(fmtCurrency(s.subtotalEtb, s.currency))}</span></div>
+          ${s.taxEtb > 0 ? `<div style="display:flex;justify-content:space-between;padding:4px 0;"><span>VAT / Tax:</span><span>${K.esc(fmtCurrency(s.taxEtb, s.currency))}</span></div>` : ''}
+          ${s.freightEtb > 0 ? `<div style="display:flex;justify-content:space-between;padding:4px 0;"><span>Freight:</span><span>${K.esc(fmtCurrency(s.freightEtb, s.currency))}</span></div>` : ''}
+          <div style="display:flex;justify-content:space-between;padding:8px 0;border-top:2px solid #0f172a;font-size:15px;font-weight:900;color:#0f766e;">
+            <span>GRAND TOTAL:</span><span>${K.esc(fmtCurrency(s.grandTotalEtb, s.currency))}</span>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function printSubOrderInvoice(subOrderId) {
+    const s = ensureSubOrders().find((x) => K.sameId(x.id, subOrderId));
+    if (!s) return;
+    K.ui?.printHtml?.(buildSubOrderInvoiceHtml(s), `Invoice_${s.subOrderNo}`);
   }
 
   function renderRfqsTab(root) {
@@ -1232,6 +1314,7 @@
               <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:2px;">
                 ${nx ? `<button type="button" class="btn teal sm" style="flex:1;" onclick="KoraCommerce.transitionOrderUI('${K.escJs(s.id)}',${s.stateVersion},'${nx.st}')">➔ ${K.esc(nx.lbl)}</button>` : ''}
                 ${(s.state === 'CONFIRMED_ESCROW' || s.state === 'ASSIGNED') ? `<button type="button" class="btn soft-primary sm" onclick="KoraCommerce.sendSubOrderToTally('${K.escJs(s.id)}')" title="${K.esc(K.t('sendToTally'))}">${K.ico('tally', 'ic-xs')}</button>` : ''}
+                <button type="button" class="btn muted sm" onclick="KoraCommerce.printSubOrderInvoice('${K.escJs(s.id)}')" title="${K.esc(K.L('ኢንቮይስ አትም', 'Print Commercial Invoice'))}">${K.ico('printer', 'ic-xs')}</button>
                 ${(s.state === 'IN_TRANSIT' || s.state === 'EPOD_VERIFIED') ? `<button type="button" class="btn amber sm" onclick="KoraCommerce.transitionOrderUI('${K.escJs(s.id)}',${s.stateVersion},'DISPUTED')">${K.esc(K.L('ክርክር', 'Dispute'))}</button>` : ''}
                 ${s.state === 'DISPUTED' ? `<button type="button" class="btn emerald sm" onclick="KoraCommerce.transitionOrderUI('${K.escJs(s.id)}',${s.stateVersion},'SETTLED')">${K.esc(K.L('ፍታ / Settle', 'Resolve'))}</button>` : ''}
                 ${['DRAFT', 'QUOTED_RFQ', 'CONFIRMED_ESCROW', 'ASSIGNED', 'DISPUTED'].includes(s.state) ? `<button type="button" class="btn danger sm" onclick="KoraCommerce.transitionOrderUI('${K.escJs(s.id)}',${s.stateVersion},'CANCELLED')">${K.esc(K.t('cancel'))}</button>` : ''}
@@ -1284,6 +1367,7 @@
     if (sub === 'cart') { renderCartPro(root); return; }
     if (sub === 'rfqs') { renderRfqsTab(root); return; }
     if (sub === 'orders') { renderOrdersTab(root); return; }
+    if (global.KoraCommercePdp) { global.KoraCommercePdp.renderMarketplaceView(sub, root); return; }
 
     try {
       sweepExpiredReservations();
@@ -1378,20 +1462,23 @@
     createRfq, counterRfq, acceptRfq, rejectRfq,
     checkoutItems, checkoutCart, transitionSubOrder, sendSubOrderToTally,
     openRfqModal, submitRfqModal, openCounterRfqModal, openAcceptRfqModal, openCheckoutModal, confirmCheckoutModal,
+    buildSubOrderInvoiceHtml, printSubOrderInvoice,
     confirmCounterRfq(id) {
       const r = counterRfq(id, document.getElementById('crPrice')?.value, document.getElementById('crHrs')?.value, document.getElementById('crNote')?.value);
-      if (!r.ok) { K.ui?.toast(r.error, 'err'); return; }
+      if (!r.ok) { K.ui?.toast(K.formatError(r.error, r), 'err'); return; }
       K.ui?.closeModal(); K.ui?.renderSubTabs?.(); K.ui?.renderView?.(); K.ui?.toast(K.t('savedOk'), 'ok');
     },
-    confirmAcceptRfq(id) {
-      const r = acceptRfq(id, { paymentMode: document.getElementById('arMode')?.value || 'ESCROW', deliveryAddress: document.getElementById('arAddr')?.value || '' });
-      if (!r.ok) { K.ui?.toast(r.error, 'err'); return; }
-      K.ui?.closeModal(); K.ui?.renderSubTabs?.(); K.ui?.switchSubTab?.('orders'); K.ui?.toast(K.t('savedOk'), 'ok');
+    confirmAcceptRfq(id, btn = null) {
+      K.ui?.withBusy(btn, async () => {
+        const r = acceptRfq(id, { paymentMode: document.getElementById('arMode')?.value || 'ESCROW', deliveryAddress: document.getElementById('arAddr')?.value || '' });
+        if (!r.ok) { K.ui?.toast(K.formatError(r.error, r), 'err'); return; }
+        K.ui?.closeModal(); K.ui?.renderSubTabs?.(); K.ui?.switchSubTab?.('orders'); K.ui?.toast(K.t('savedOk'), 'ok');
+      });
     },
     rejectRfqUI(id) { rejectRfq(id); K.ui?.renderSubTabs?.(); K.ui?.renderView?.(); },
     transitionOrderUI(id, ver, nextSt) {
       const r = transitionSubOrder(id, nextSt, { expectedVersion: ver });
-      if (!r.ok) { K.ui?.toast(r.error, 'err'); return; }
+      if (!r.ok) { K.ui?.toast(K.formatError(r.error, r), 'err'); return; }
       K.ui?.renderAll?.(); K.ui?.toast(`${r.subOrder.subOrderNo} ➔ ${nextSt}`, 'ok');
     },
     loadMore() { mktPageLimit += 48; K.vib(10); K.ui?.renderView?.(); },
