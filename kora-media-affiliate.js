@@ -14,7 +14,7 @@
   const K = global.Kora;
   if (!K) return;
 
-  const MEDIA_FUNCTION = 'kora-media-upload';
+  const MEDIA_FUNCTION = K.CONFIG?.NOTIFY_FUNCTION || 'kora-notify';
   const MAX_FILES_PER_LISTING = 5;
   const MAX_FILE_BYTES = 2 * 1024 * 1024;   // 2MB hard limit
   const TARGET_BYTES = 155 * 1024;          // ~150KB fast-network target
@@ -137,6 +137,8 @@
     if (token && navigator?.onLine && K.isUuid?.(listingId) && typeof global.fetch === 'function') {
       try {
         const fd = new FormData();
+        fd.append('action', 'upload_product_media');
+        fd.append('token', token);
         fd.append('file', preparedFile, preparedFile.name);
         fd.append('listing_id', listingId);
         fd.append('is_cover', String(Boolean(isCover)));
@@ -202,9 +204,9 @@
     if (token && navigator?.onLine && K.isUuid?.(imageId) && typeof global.fetch === 'function') {
       try {
         await global.fetch(`${K.CONFIG.SUPABASE_URL}/functions/v1/${MEDIA_FUNCTION}`, {
-          method: 'DELETE',
+          method: 'POST',
           headers: { 'Content-Type': 'application/json', apikey: K.CONFIG.SUPABASE_ANON_KEY, 'x-session-token': token },
-          body: JSON.stringify({ image_id: imageId })
+          body: JSON.stringify({ action: 'delete_product_media', token, image_id: imageId })
         });
       } catch {}
     }
