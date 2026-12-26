@@ -92,7 +92,7 @@ test('Bank transfer accounting preserves net cash and updates individual account
 });
 
 test('All JS modules pass Node syntax compilation check & sw.js matches v51 manifest', () => {
-  const jsFiles = ['kora-core.js', 'kora-events.js', 'kora-grid.js', 'kora-trade.js', 'kora-ops.js', 'kora-admin.js', 'kora-escrow.js', 'kora-media-affiliate.js', 'kora-commerce.js', 'kora-commerce-pdp.js', 'kora-freight.js', 'kora-freight-driver.js', 'kora-platform.js', 'kora-design-system.js', 'sw.js'];
+  const jsFiles = ['kora-core.js', 'kora-events.js', 'kora-grid.js', 'kora-trade.js', 'kora-ops.js', 'kora-admin.js', 'kora-escrow.js', 'kora-media-affiliate.js', 'kora-commerce.js', 'kora-commerce-pdp.js', 'kora-freight.js', 'kora-freight-driver.js', 'kora-platform.js', 'kora-doc-engine.js', 'kora-message-templates.js', 'kora-comm-hub.js', 'kora-design-system.js', 'sw.js'];
   for (const fn of jsFiles) {
     const src = fs.readFileSync(fn, 'utf8');
     assert.doesNotThrow(() => new vm.Script(src, { filename: fn }), `Syntax error in ${fn}`);
@@ -1609,4 +1609,92 @@ test('v52 High-Density 2-Col Market, Zero Sticky Bleed, 5-Photo Pipeline & Affil
   C.transitionSubOrder(sub2.id, 'CANCELLED', { expectedVersion: sub2.stateVersion, note: 'Buyer changed mind' });
   K.state.activeUserId = 'u_sales';
   assert.equal(A.getWalletSnapshot().profile.pendingEtb, 0, 'Cancelled order must auto-void pending commission');
+});
+
+test('v53 Unified Document, Export (PDF/PNG/XLSX/CSV/SMS), Bilingual Templates & Multi-Channel Comm Hub', () => {
+  const sql53 = fs.readFileSync('./supabase/migrations/20261226_v53_comm_audit_logs.sql', 'utf8');
+  assert.ok(sql53.includes('CREATE TABLE IF NOT EXISTS public.comm_audit_logs'), 'comm_audit_logs table required');
+  assert.ok(sql53.includes('ENABLE ROW LEVEL SECURITY') && sql53.includes('rpc_log_communication') && sql53.includes('rpc_get_comm_history'), 'RLS & audit RPCs required');
+
+  const store = new Map();
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder, Uint8Array, Uint32Array, DataView, ArrayBuffer,
+    navigator: { onLine: true, vibrate: () => {}, userAgent: 'Android' },
+    location: { origin: 'https://abdulfet.github.io', pathname: '/kora-stock/', href: 'https://abdulfet.github.io/kora-stock/', search: '' },
+    localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+    document: {
+      hidden: false, head: { appendChild: () => {} }, body: { appendChild: () => {} },
+      createElement: () => ({ id: '', textContent: '', setAttribute: () => {}, classList: { add: () => {}, remove: () => {} } }),
+      documentElement: { attrs: { 'data-theme': 'dark' }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } },
+      addEventListener: () => {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox; sandbox.globalThis = sandbox;
+  for (const fn of ['kora-core.js', 'kora-doc-engine.js', 'kora-message-templates.js', 'kora-comm-hub.js']) {
+    vm.runInNewContext(fs.readFileSync('./' + fn, 'utf8'), sandbox, { filename: fn });
+  }
+
+  const E = sandbox.KoraDocEngine;
+  const T = sandbox.KoraTemplates;
+  const C = sandbox.KoraComm;
+
+  // 1. Canonical Payload + Official A4 & 80mm PDF HTML (Ethiopic font, repeating thead, zero vendor branding, no priv-blur!)
+  const sample = E.normalizePayload({
+    docType: 'SALE', docNo: 'INV-00412', status: 'PARTIAL',
+    branding: { orgAm: 'ኮራ ስቶክ', orgEn: 'Kora Stock', branch: 'ዋና መጋዘን', phone: '0911000000' },
+    recipient: { name: 'አቶ ዳዊት', phone: '0911223344', email: 'dawit@example.com' },
+    lines: [
+      { code: 'ANG-40', title: 'አንግል ብረት 40×40', qty: 20, unit: 'ፍሬ', unitPrice: 1350 },
+      { code: 'LTZ-38', title: '38 LTZ ፕሮፋይል', qty: 10, unit: 'ፍሬ', unitPrice: 1100 }
+    ],
+    totals: { paid: 20000 },
+    dueDateIso: '2026-12-30'
+  });
+  assert.equal(sample.totals.grandTotal, 38000);
+  assert.equal(sample.totals.balanceDue, 18000);
+
+  const a4Html = E.buildOfficialPdfHtml(sample, { paper: 'A4', lang: 'am', hidePrices: false });
+  assert.ok(a4Html.includes('Noto Sans Ethiopic') && a4Html.includes('display: table-header-group') && a4Html.includes('break-inside: avoid'));
+  assert.ok(a4Html.includes('አንግል ብረት 40×40') && !a4Html.includes('priv-blur') && !a4Html.toLowerCase().includes('jspdf'));
+  const posHtml = E.buildOfficialPdfHtml(sample, { paper: '80mm', lang: 'am', hidePrices: true });
+  assert.ok(posHtml.includes('80mm') && !posHtml.includes('1,350.00'), 'Hide Prices must strip unit prices for Driver/Gate Pass');
+
+  // 2. Native Pure-JS .xlsx (PK ZIP signature + real numeric cells + live SUM formulas) & UTF-8 BOM .csv
+  const xlsx = E.generateExcelXlsx(sample, { lang: 'am' });
+  assert.equal(xlsx.bytes[0], 0x50); // 'P'
+  assert.equal(xlsx.bytes[1], 0x4B); // 'K'
+  assert.ok(xlsx.sheetXml.includes('<f>C6*E6</f>') && xlsx.sheetXml.includes('<f>SUM(F6:F7)</f>'), '.xlsx must contain live multiplication and SUM formulas');
+  const csv = E.generateUtf8BomCsv(sample, { lang: 'am' });
+  assert.equal(csv.text.charCodeAt(0), 0xFEFF, 'CSV must begin with UTF-8 BOM for Excel Amharic fidelity');
+  assert.ok(csv.text.includes('=SUM(F5:F6)'), 'CSV must include automatic SUM row');
+
+  // 3. Channel-Aware Smart Text & 12 Bilingual Templates (4 Credit Tiers + Logistics Hide-Prices + SMS <= 2 segments)
+  assert.equal(Object.keys(T.MESSAGE_TEMPLATES).length, 12);
+  assert.equal(T.selectCreditTemplate({ dueDateIso: '2026-12-20', todayIso: '2026-12-26' }), 'CREDIT_TIER3_OVERDUE');
+  assert.equal(T.selectCreditTemplate({ dueDateIso: '2026-12-26', todayIso: '2026-12-26' }), 'CREDIT_TIER2_DUE_TODAY');
+  assert.equal(T.selectCreditTemplate({ dueDateIso: '2026-12-29', todayIso: '2026-12-26' }), 'CREDIT_TIER1_FRIENDLY');
+  assert.equal(T.selectCreditTemplate({ isPaymentReceived: true }), 'CREDIT_TIER4_PAYMENT_THANKYOU');
+
+  const vars = T.varsFromDocPayload(sample, { payment_accounts: 'CBE: 10001122' });
+  const smsRes = T.renderMessage('CREDIT_TIER3_OVERDUE', vars, { channel: 'sms', lang: 'am' });
+  assert.ok(smsRes.ok && smsRes.smsMeta.segments <= 2 && smsRes.text.length <= 134, 'Amharic UCS-2 SMS must stay within 1-2 segments (<= 134 chars)');
+  const drvHidden = T.renderMessage('LOGISTICS_DISPATCH_DRIVER', { ...vars, hide_prices: true, pickup_location: 'ዋና መጋዘን', dropoff_location: 'ቦሌ' }, { channel: 'chat', lang: 'am' });
+  assert.ok(!drvHidden.text.includes('የጭነት ክፍያ') && drvHidden.text.includes('Gate Pass Mode'), 'Hide prices must remove freight fee from Driver chat');
+
+  // 4. Phone Normalization (+251 & International) + Communication Audit Log Persistence
+  assert.equal(C.normalizePhone('0911 22 33 44').e164, '+251911223344');
+  assert.equal(C.normalizePhone('0911223344').waDigits, '251911223344');
+  assert.equal(C.normalizePhone('+1 (415) 555-0199').e164, '+14155550199');
+  assert.ok(C.buildWhatsAppUri('0911223344', 'Hi').startsWith('https://wa.me/251911223344?text='));
+
+  const logged = C.logCommunication({
+    docId: sample.docId, docType: 'CREDIT_REMINDER', docNo: 'INV-00412',
+    recipientName: 'አቶ ዳዊት', recipientPhone: '0911223344',
+    channel: 'WHATSAPP', format: 'PDF', lang: 'am', templateId: 'CREDIT_TIER3_OVERDUE'
+  });
+  assert.equal(logged.recipientPhone, '+251911223344');
+  assert.equal(C.getDocCommHistory('INV-00412').length, 1);
 });
