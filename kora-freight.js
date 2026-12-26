@@ -51,6 +51,12 @@
   const GEOFENCE_RADIUS_M = 500;
   let boardFilter = 'ALL';
   let vehicleFilter = 'ALL';
+  let tierFilter = 'ALL';
+  let dispatchMode = 'SHIPPER'; // 'SHIPPER' | 'DRIVER'
+  let filterSheetOpen = false;
+  let detailLoadId = null;
+  let freightCssInjected = false;
+  let emptyEst = { pickup: '', dropoff: '', km: 18, kg: 3500, veh: 'ISUZU_FSR' };
   let epodPhotoDraft = '';
 
   function normalizeVehicleClass(code) {
@@ -945,113 +951,907 @@
     }
   }
 
-  function renderLoadBoard(root) {
-    ensureCarriers();
-    const loads = ensureLoads();
-    const bids = ensureBids();
-    const q = (document.getElementById('globalSearch')?.value || '').trim().toLowerCase();
+  // ---------------------------------------------------------------------------
+  // 8. Uber Freight & Linear-Grade Dispatch UI Design System (Zero Neon Glow)
+  // ---------------------------------------------------------------------------
+  function ensureFreightCss() {
+    if (freightCssInjected || !document?.head) return;
+    freightCssInjected = true;
+    const st = document.createElement('style');
+    st.id = 'koraFreightUiCss';
+    st.textContent = `
+      :root {
+        --kf-canvas: #0b0e14;
+        --kf-card: #131822;
+        --kf-elev: #1b2230;
+        --kf-border: rgba(255, 255, 255, 0.085);
+        --kf-border-strong: rgba(255, 255, 255, 0.16);
+        --kf-text: #f3f6fb;
+        --kf-muted: #8b9ab2;
+        --kf-accent: #10b981;
+        --kf-cta-bg: #f3f6fb;
+        --kf-cta-fg: #0b0e14;
+        --kf-cta-hover: #dce3ee;
+        --kf-fab-bg: #f3f6fb;
+        --kf-fab-fg: #0b0e14;
+        --kf-map-bg: #0f141e;
+        --kf-map-road: rgba(148, 163, 184, 0.11);
+        --kf-map-route: #10b981;
+        --kf-font: system-ui, -apple-system, 'Segoe UI', 'Noto Sans Ethiopic', 'Abyssinica SIL', sans-serif;
+      }
+      [data-theme="light"] {
+        --kf-canvas: #f5f7fa;
+        --kf-card: #ffffff;
+        --kf-elev: #eef2f6;
+        --kf-border: rgba(15, 23, 42, 0.09);
+        --kf-border-strong: rgba(15, 23, 42, 0.18);
+        --kf-text: #0f172a;
+        --kf-muted: #5b6b82;
+        --kf-accent: #059669;
+        --kf-cta-bg: #0f172a;
+        --kf-cta-fg: #ffffff;
+        --kf-cta-hover: #1e293b;
+        --kf-fab-bg: #0f172a;
+        --kf-fab-fg: #ffffff;
+        --kf-map-bg: #edf1f7;
+        --kf-map-road: rgba(15, 23, 42, 0.08);
+        --kf-map-route: #059669;
+      }
 
-    const filtered = loads.filter((l) => {
-      if (boardFilter !== 'ALL' && l.status !== boardFilter) return false;
+      /* ===== 2-Row Logistics Header ===== */
+      .kf-shell {
+        display: flex; flex-direction: column; gap: 14px;
+        font-family: var(--kf-font); line-height: 1.45;
+        padding-bottom: 76px;
+      }
+      .kf-header {
+        position: sticky; top: 0; z-index: 30;
+        background: var(--bg);
+        padding: 4px 0 0; margin: -6px -2px 0;
+      }
+      .kf-row1 {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        min-height: 44px;
+      }
+      .kf-brand-col {
+        display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1;
+      }
+      .kf-h1 {
+        font-size: 16px; font-weight: 800; color: var(--kf-text); letter-spacing: -0.01em;
+        white-space: nowrap;
+      }
+      .kf-br-sel {
+        max-width: 122px; height: 32px; padding: 0 8px; border-radius: 8px;
+        background: var(--kf-card); border: 1px solid var(--kf-border);
+        color: var(--kf-muted); font-family: var(--kf-font); font-size: 11.5px; font-weight: 600;
+        outline: none; cursor: pointer; text-overflow: ellipsis;
+      }
+      .kf-mode-seg {
+        display: inline-flex; align-items: center; padding: 3px; border-radius: 10px;
+        background: var(--kf-card); border: 1px solid var(--kf-border); flex-shrink: 0;
+      }
+      .kf-mode-btn {
+        min-height: 36px; padding: 0 11px; border: none; border-radius: 7px;
+        background: transparent; color: var(--kf-muted);
+        font-family: var(--kf-font); font-size: 12px; font-weight: 700;
+        cursor: pointer; white-space: nowrap; transition: background 0.14s ease, color 0.14s ease;
+      }
+      .kf-mode-btn.on {
+        background: var(--kf-elev); color: var(--kf-text);
+      }
+      [data-theme="light"] .kf-mode-btn.on {
+        background: #0f172a; color: #ffffff;
+      }
+      .kf-funnel-btn {
+        position: relative; width: 44px; height: 44px; border-radius: 11px; flex-shrink: 0;
+        background: var(--kf-card); border: 1px solid var(--kf-border);
+        color: var(--kf-text); display: inline-flex; align-items: center; justify-content: center;
+        cursor: pointer; transition: border-color 0.14s ease;
+      }
+      .kf-funnel-btn:hover { border-color: var(--kf-border-strong); }
+      .kf-funnel-btn.active { border-color: var(--kf-accent); color: var(--kf-accent); }
+      .kf-dot-badge {
+        position: absolute; top: 6px; right: 6px; min-width: 16px; height: 16px; padding: 0 4px;
+        border-radius: 999px; background: var(--kf-accent); color: #ffffff;
+        font-size: 10px; font-weight: 800; font-variant-numeric: tabular-nums;
+        display: inline-flex; align-items: center; justify-content: center;
+      }
+
+      /* Row 2: Clean Underline Tabs */
+      .kf-row2 {
+        display: flex; align-items: center; gap: 2px;
+        margin-top: 4px; border-bottom: 1px solid var(--kf-border);
+        overflow-x: auto; scrollbar-width: none;
+      }
+      .kf-row2::-webkit-scrollbar { display: none; }
+      .kf-tab {
+        position: relative; min-height: 44px; padding: 0 12px;
+        background: transparent; border: none; color: var(--kf-muted);
+        font-family: var(--kf-font); font-size: 13px; font-weight: 600;
+        white-space: nowrap; cursor: pointer; flex-shrink: 0;
+        display: inline-flex; align-items: center; gap: 6px;
+        transition: color 0.14s ease;
+      }
+      .kf-tab:hover { color: var(--kf-text); }
+      .kf-tab.active { color: var(--kf-text); font-weight: 700; }
+      .kf-tab.active::after {
+        content: ''; position: absolute; left: 10px; right: 10px; bottom: 0;
+        height: 2px; border-radius: 2px 2px 0 0; background: var(--kf-accent);
+      }
+      .kf-tab-cnt {
+        font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--kf-muted);
+      }
+      .kf-tab.active .kf-tab-cnt { color: var(--kf-accent); }
+
+      /* ===== Uber Freight-Grade Load Card Anatomy ===== */
+      .kf-grid {
+        display: grid; grid-template-columns: 1fr; gap: 12px;
+      }
+      @media (min-width: 680px) { .kf-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+      .kf-card {
+        background: var(--kf-card);
+        border: 1px solid var(--kf-border);
+        border-radius: 16px;
+        padding: 16px;
+        display: flex; flex-direction: column; gap: 14px;
+        transition: border-color 0.15s ease;
+      }
+      .kf-card:hover { border-color: var(--kf-border-strong); }
+      .kf-card.done { opacity: 0.78; }
+
+      /* Top Strip: Bold Payout + Rate/km + Truck Type Badge */
+      .kf-card-top {
+        display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+      }
+      .kf-payout-wrap { display: flex; flex-direction: column; gap: 2px; }
+      .kf-payout {
+        font-size: 19px; font-weight: 800; color: var(--kf-text);
+        font-variant-numeric: tabular-nums; letter-spacing: -0.02em; line-height: 1.2;
+      }
+      .kf-rate-sub {
+        font-size: 12px; font-weight: 600; color: var(--kf-muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .kf-truck-badge {
+        display: inline-flex; align-items: center; gap: 5px;
+        padding: 5px 10px; border-radius: 8px;
+        background: var(--kf-elev); border: 1px solid var(--kf-border);
+        color: var(--kf-text); font-size: 11.5px; font-weight: 700;
+        white-space: nowrap; flex-shrink: 0;
+      }
+
+      /* Visual Route Rail (Left Vertical Timeline) */
+      .kf-rail {
+        position: relative; display: flex; flex-direction: column; gap: 0;
+        cursor: pointer; padding: 2px 0;
+      }
+      .kf-stop {
+        display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; align-items: start;
+      }
+      .kf-node-col {
+        display: flex; flex-direction: column; align-items: center; padding-top: 4px;
+      }
+      .kf-dot-pick {
+        width: 10px; height: 10px; border-radius: 999px;
+        background: #10b981; border: 2px solid var(--kf-card);
+        outline: 1.5px solid rgba(16, 185, 129, 0.45);
+      }
+      .kf-pin-drop {
+        width: 10px; height: 10px; border-radius: 2px;
+        background: var(--kf-text);
+      }
+      .kf-rail-mid {
+        display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; align-items: center;
+        min-height: 28px;
+      }
+      .kf-dashed-line {
+        width: 0; height: 100%; min-height: 26px; margin: 0 auto;
+        border-left: 1.5px dashed var(--kf-border-strong);
+      }
+      .kf-leg-meta {
+        font-size: 11.5px; font-weight: 600; color: var(--kf-muted);
+        font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; gap: 6px;
+      }
+      .kf-stop-title {
+        font-size: 14px; font-weight: 700; color: var(--kf-text); line-height: 1.35;
+      }
+      .kf-stop-sub {
+        font-size: 12px; color: var(--kf-muted); line-height: 1.35; margin-top: 1px;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+
+      /* Card Footer: Verified Ref + Single High-Contrast Thumb CTA */
+      .kf-card-foot {
+        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        padding-top: 12px; border-top: 1px solid var(--kf-border);
+      }
+      .kf-foot-meta {
+        min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px;
+      }
+      .kf-ref-line {
+        display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700;
+        color: var(--kf-text); font-variant-numeric: tabular-nums;
+      }
+      .kf-ref-sub {
+        font-size: 11.5px; color: var(--kf-muted);
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .kf-status-dot { width: 7px; height: 7px; border-radius: 999px; display: inline-block; flex-shrink: 0; }
+      .kf-status-dot.amber { background: #f59e0b; }
+      .kf-status-dot.primary { background: #38bdf8; }
+      .kf-status-dot.teal { background: #10b981; }
+      .kf-status-dot.emerald { background: #10b981; }
+      .kf-status-dot.rose { background: #f43f5e; }
+
+      .kf-cta-group { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+      .kf-more-btn {
+        width: 44px; height: 44px; border-radius: 11px;
+        background: var(--kf-elev); border: 1px solid var(--kf-border);
+        color: var(--kf-text); display: inline-flex; align-items: center; justify-content: center;
+        cursor: pointer;
+      }
+      .kf-cta-btn {
+        min-height: 44px; padding: 0 16px; border-radius: 11px;
+        background: var(--kf-cta-bg); color: var(--kf-cta-fg);
+        border: 1px solid transparent;
+        font-family: var(--kf-font); font-size: 13px; font-weight: 800;
+        cursor: pointer; white-space: nowrap;
+        display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+        transition: background 0.14s ease;
+      }
+      .kf-cta-btn:hover { background: var(--kf-cta-hover); }
+
+      /* ===== Single Floating Action Button (Populated State ONLY — Zero Duplicates) ===== */
+      .kf-fab {
+        position: fixed; right: 16px; bottom: calc(74px + env(safe-area-inset-bottom)); z-index: 45;
+        min-height: 48px; padding: 0 18px; border-radius: 14px;
+        background: var(--kf-fab-bg); color: var(--kf-fab-fg);
+        border: 1px solid var(--kf-border-strong);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+        font-family: var(--kf-font); font-size: 13.5px; font-weight: 800;
+        display: inline-flex; align-items: center; gap: 7px; cursor: pointer;
+      }
+
+      /* ===== Actionable Map-First Empty State ===== */
+      .kf-empty-hero {
+        border-radius: 18px; overflow: hidden;
+        background: var(--kf-card); border: 1px solid var(--kf-border);
+      }
+      .kf-minimap {
+        position: relative; height: 168px; background: var(--kf-map-bg);
+        border-bottom: 1px solid var(--kf-border); overflow: hidden;
+      }
+      .kf-minimap svg { width: 100%; height: 100%; display: block; }
+      .kf-map-badge {
+        position: absolute; left: 12px; top: 12px;
+        padding: 5px 10px; border-radius: 8px;
+        background: var(--kf-card); border: 1px solid var(--kf-border);
+        font-size: 11.5px; font-weight: 700; color: var(--kf-text);
+        display: inline-flex; align-items: center; gap: 6px;
+      }
+      .kf-map-eta {
+        position: absolute; right: 12px; bottom: 12px;
+        padding: 6px 10px; border-radius: 8px;
+        background: var(--kf-card); border: 1px solid var(--kf-border);
+        font-size: 12px; font-weight: 700; color: var(--kf-text);
+        font-variant-numeric: tabular-nums;
+      }
+      .kf-est-body {
+        padding: 16px; display: flex; flex-direction: column; gap: 12px;
+      }
+      .kf-est-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+      .kf-est-title { font-size: 16px; font-weight: 800; color: var(--kf-text); }
+      .kf-est-price {
+        font-size: 18px; font-weight: 800; color: var(--kf-accent);
+        font-variant-numeric: tabular-nums;
+      }
+      .kf-veh-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+      .kf-veh-btn {
+        min-height: 44px; padding: 6px 4px; border-radius: 10px;
+        background: var(--kf-elev); border: 1px solid var(--kf-border);
+        color: var(--kf-muted); font-family: var(--kf-font); font-size: 11.5px; font-weight: 700;
+        cursor: pointer; text-align: center; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      }
+      .kf-veh-btn.on {
+        background: var(--kf-cta-bg); color: var(--kf-cta-fg); border-color: transparent;
+      }
+      .kf-est-cta {
+        width: 100%; min-height: 48px; border-radius: 12px;
+        background: var(--kf-cta-bg); color: var(--kf-cta-fg); border: none;
+        font-family: var(--kf-font); font-size: 14px; font-weight: 800;
+        cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      }
+
+      /* ===== Slide-Up Filter & Load Detail Sheets ===== */
+      .kf-sheet-bg {
+        position: fixed; inset: 0; z-index: 755;
+        background: rgba(4, 7, 14, 0.58);
+        backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+        display: none; align-items: flex-end; justify-content: center;
+      }
+      .kf-sheet-bg.open { display: flex; }
+      .kf-sheet {
+        width: 100%; max-width: 540px; max-height: 86vh;
+        background: var(--kf-card); border: 1px solid var(--kf-border); border-bottom: none;
+        border-radius: 22px 22px 0 0; display: flex; flex-direction: column; overflow: hidden;
+        animation: ksSheetIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .kf-sheet-handle {
+        width: 36px; height: 4px; border-radius: 999px;
+        background: var(--kf-border-strong); margin: 10px auto 2px; flex-shrink: 0;
+      }
+      .kf-sheet-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 10px 16px 12px; border-bottom: 1px solid var(--kf-border); flex-shrink: 0;
+      }
+      .kf-sheet-body {
+        flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+        padding: 16px; display: flex; flex-direction: column; gap: 16px;
+      }
+      .kf-sec-lbl {
+        display: block; font-size: 12px; font-weight: 700; color: var(--kf-muted); margin-bottom: 8px;
+      }
+      .kf-chip-wrap { display: flex; flex-wrap: wrap; gap: 7px; }
+      .kf-f-btn {
+        min-height: 40px; padding: 0 13px; border-radius: 10px;
+        background: var(--kf-elev); border: 1px solid var(--kf-border);
+        color: var(--kf-text); font-family: var(--kf-font); font-size: 12.5px; font-weight: 600;
+        cursor: pointer;
+      }
+      .kf-f-btn.on {
+        background: var(--kf-cta-bg); color: var(--kf-cta-fg); border-color: transparent; font-weight: 700;
+      }
+      .kf-sheet-foot {
+        display: flex; align-items: center; gap: 10px;
+        padding: 12px 16px max(14px, env(safe-area-inset-bottom));
+        border-top: 1px solid var(--kf-border); flex-shrink: 0;
+      }
+      .kf-ghost-btn {
+        min-height: 44px; padding: 0 14px; border-radius: 11px;
+        background: transparent; border: 1px solid var(--kf-border);
+        color: var(--kf-text); font-family: var(--kf-font); font-size: 13px; font-weight: 600;
+        cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      }
+      .kf-action-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+      @media (min-width: 640px) {
+        .kf-sheet-bg { align-items: center; padding: 16px; }
+        .kf-sheet { border-radius: 20px; border-bottom: 1px solid var(--kf-border); }
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
+  function formatDuration(mins) {
+    const m = Math.max(1, Math.round(Number(mins || 30)));
+    if (m < 60) return `${m}m`;
+    const h = Math.floor(m / 60);
+    const rem = m % 60;
+    return rem ? `${h}h ${rem}m` : `${h}h`;
+  }
+
+  function getActiveFilterCount() {
+    let n = 0;
+    if (boardFilter !== 'ALL') n++;
+    if (vehicleFilter !== 'ALL') n++;
+    if (tierFilter !== 'ALL') n++;
+    return n;
+  }
+
+  function getFilteredLoads(onlyActiveTrips = false) {
+    const loads = ensureLoads();
+    const q = (document.getElementById('globalSearch')?.value || '').trim().toLowerCase();
+    const br = K.state.branchScope || 'all';
+    return loads.filter((l) => {
+      if (onlyActiveTrips && !['ASSIGNED', 'LOADING', 'IN_TRANSIT', 'ARRIVED', 'RELAY_NEEDED'].includes(l.status)) return false;
+      if (!onlyActiveTrips && boardFilter !== 'ALL') {
+        if (boardFilter === 'IN_TRANSIT' && !['IN_TRANSIT', 'ARRIVED'].includes(l.status)) return false;
+        else if (boardFilter !== 'IN_TRANSIT' && l.status !== boardFilter) return false;
+      }
       if (vehicleFilter !== 'ALL' && normalizeVehicleClass(l.vehicleReq) !== vehicleFilter) return false;
+      if (tierFilter !== 'ALL' && l.dispatchTier !== tierFilter) return false;
+      if (br !== 'all' && l.pickupName && l.pickupName !== br && !`${l.pickupName}`.includes(br)) {
+        // Keep matching branch or show if branch matches pickup
+        if (K.state.branches?.some((b) => b.name === br)) return false;
+      }
       if (q && !`${l.loadNo} ${l.subOrderNo} ${l.pickupName} ${l.dropoffName} ${l.itemSummary} ${l.assignedDriver}`.toLowerCase().includes(q)) return false;
       return true;
     });
-
-    const openCnt = loads.filter((l) => l.status === 'OPEN').length;
-    const transitCnt = loads.filter((l) => l.status === 'IN_TRANSIT' || l.status === 'ARRIVED').length;
-    const delivCnt = loads.filter((l) => l.status === 'DELIVERED').length;
-    const offQ = K.driver?.getOfflineQueueCount?.() || 0;
-
-    const statusChips = [
-      ['ALL', `${K.L('ሁሉም', 'All')} (${loads.length})`],
-      ['OPEN', `${K.L('ክፍት', 'Open')} (${openCnt})`],
-      ['ASSIGNED', K.L('የተመደቡ', 'Assigned')],
-      ['IN_TRANSIT', `${K.L('በጉዞ', 'Transit')} (${transitCnt})`],
-      ['DELIVERED', `${K.L('ተረክቧል', 'Done')} (${delivCnt})`]
-    ];
-
-    const vehChips = [
-      ['ALL', K.L('ሁሉም መኪና', 'All Trucks')],
-      ['PICKUP', 'Pickup'],
-      ['ISUZU_FSR', 'FSR'],
-      ['SINO_20T', 'Eurotracker'],
-      ['FLATBED_40FT', 'Trailer']
-    ];
-
-    root.innerHTML = `
-      <div class="card-row">
-        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-          <button type="button" class="btn teal sm" onclick="KoraFreight.openPostLoadModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.L('ጭነት አውጣ', 'Post Load'))}</span></button>
-          <button type="button" class="btn soft-primary sm" onclick="Kora.ui.switchSubTab('driver')">${K.ico('truck', 'ic-xs')}<span>${K.esc(K.L('የሹፌር ገጽ', 'Driver Mode'))}</span></button>
-          ${offQ ? `<button type="button" class="btn amber sm" onclick="KoraDriver.syncOfflineQueue()">📴 ${offQ}</button>` : ''}
-        </div>
-        <button type="button" class="btn muted sm" onclick="KoraFreight.openCarriersModal()">${K.esc(K.L('አጓጓዦች', 'Carriers'))} (${ensureCarriers().length})</button>
-      </div>
-
-      <div class="chip-row" aria-label="Status Filter">
-        ${statusChips.map(([k, lbl]) => `<button type="button" class="f-chip ${boardFilter === k ? 'on' : ''}" onclick="KoraFreight.setBoardFilter('${k}')">${K.esc(lbl)}</button>`).join('')}
-      </div>
-      <div class="chip-row" aria-label="Vehicle Filter">
-        ${vehChips.map(([k, lbl]) => `<button type="button" class="f-chip ${vehicleFilter === k ? 'on' : ''}" onclick="KoraFreight.setVehicleFilter('${k}')">${K.esc(lbl)}</button>`).join('')}
-      </div>
-
-      <div class="cards-grid">
-        ${filtered.map((l) => {
-          const sm = LOAD_STATUS_META[l.status] || LOAD_STATUS_META.OPEN;
-          const tm = TIER_META[l.dispatchTier] || TIER_META.OWN;
-          const vc = getVehicleDef(l.vehicleReq);
-          const rc = ROAD_CONDITIONS[l.roadCondition] || ROAD_CONDITIONS.SMOOTH;
-          const loadBids = bids.filter((b) => K.sameId(b.loadId, l.id) && b.status === 'OPEN');
-          const det = calculateDetentionFee(l);
-          const topMatch = l.status === 'OPEN' ? rankCarriersForLoad(l)[0] : null;
-          return `
-            <div class="card" style="${l.status === 'DELIVERED' ? 'opacity:0.84;' : ''}">
-              <div class="card-row">
-                <b class="mono" style="color:var(--teal);">${K.esc(l.loadNo)}${l.legSeq > 1 ? ` · Leg ${l.legSeq}` : ''}</b>
-                <div style="display:flex;gap:4px;">
-                  <span class="pill ${tm.cls}" style="font-size:10px;">${K.esc(K.L(tm.am, tm.en))}</span>
-                  <span class="pill ${sm.cls}">${K.esc(K.L(sm.am, sm.en))}</span>
-                </div>
-              </div>
-              <b style="font-size:14px;">${K.esc(l.pickupName)} ➔ ${K.esc(l.dropoffName)}</b>
-              <div class="muted-sm">${K.esc(l.itemSummary)} · ${K.fmtNum(l.distanceKm)} km · ~${l.etaMinutes || 30}m · ${K.fmtNum(l.totalWeightKg)} kg · ${K.esc(K.L(vc.am, vc.en))}</div>
-              <div class="card-row mono" style="font-size:13px;">
-                <b style="color:var(--emerald-ink);">${K.esc(K.fmtMoney(l.agreedRateEtb ?? l.targetRateEtb))}${det.detentionFeeEtb > 0 ? ` <span style="color:var(--amber-ink);font-size:11px;">(+${K.fmtNum(det.detentionFeeEtb)} ${K.esc(K.L('መቆያ', 'Det.'))})</span>` : ''}</b>
-                <span class="pill ${rc.cls}" style="font-size:10px;">${K.esc(K.L(rc.am, rc.en))}</span>
-              </div>
-              ${l.assignedDriver ? `<div class="muted-sm">${K.ico('truck', 'ic-xs')} ${K.esc(l.assignedDriver)} (${K.esc(l.assignedPlate)})</div>` : (topMatch ? `<div class="muted-sm" style="color:var(--teal-ink);">★ ${K.esc(K.L('ምርጥ ተዛማጅ', 'Top Match'))}: ${K.esc(topMatch.driverName)} (${topMatch.matchScore}% · ${topMatch.deadheadKm}km)</div>` : '')}
-              ${l.status !== 'DELIVERED' && l.status !== 'CANCELLED' ? `<div class="muted-sm mono">${canViewSecretOtp() ? `OTP: <b>${K.esc(l.otpCode)}</b>` : `🔒 ${K.esc(K.L('የገዢ OTP ያስፈልጋል', 'Buyer OTP Required'))}`}${l.gatePassNo ? ` · GP: ${K.esc(l.gatePassNo)}` : ''}</div>` : ''}
-              <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:2px;">
-                ${l.status === 'OPEN' && l.dispatchTier === 'OWN' ? `<button type="button" class="btn soft-teal sm" onclick="KoraFreight.openAssignOwnModal('${K.escJs(l.id)}')">${K.esc(K.L('የራስ መኪና', 'Own Fleet'))}</button>` : ''}
-                ${l.status === 'OPEN' && l.dispatchTier !== 'OPEN_BOARD' ? `<button type="button" class="btn amber sm" onclick="KoraFreight.escalateUI('${K.escJs(l.id)}')">➔ ${K.esc(l.dispatchTier === 'OWN' ? '3PL' : K.L('ክፍት ገበያ', 'Board'))}</button>` : ''}
-                ${l.status === 'OPEN' && l.dispatchTier !== 'OWN' ? `<button type="button" class="btn soft-primary sm" onclick="KoraFreight.openBidModal('${K.escJs(l.id)}')">${K.esc(K.L('ጨረታ', 'Bid'))}${loadBids.length ? ` (${loadBids.length})` : ''}</button>` : ''}
-                ${l.status === 'OPEN' && l.dispatchTier !== 'OWN' ? `<button type="button" class="btn teal sm" onclick="KoraFreight.openInstantBookModal('${K.escJs(l.id)}')">${K.esc(K.L('ፈጣን መያዝ', 'Book'))}</button>` : ''}
-                ${(l.status === 'ASSIGNED' || l.status === 'LOADING') ? `<button type="button" class="btn soft-primary sm" onclick="KoraFreight.sendLoadToTally('${K.escJs(l.id)}')">${K.ico('tally', 'ic-xs')}</button>` : ''}
-                ${(l.status === 'ASSIGNED' || l.status === 'LOADING') ? `<button type="button" class="btn teal sm" style="flex:1;" onclick="KoraFreight.dispatchUI('${K.escJs(l.id)}',this)">➔ ${K.esc(K.L('ጉዞ ጀምር', 'Start Trip'))}</button>` : ''}
-                ${(l.status === 'IN_TRANSIT' || l.status === 'ARRIVED') ? `<button type="button" class="btn emerald sm" style="flex:1;" onclick="KoraFreight.openEpodModal('${K.escJs(l.id)}')">${K.ico('check', 'ic-xs')}<span>${K.esc(K.L('e-POD ዝጋ', 'e-POD'))}</span></button>` : ''}
-                ${['ASSIGNED', 'LOADING', 'IN_TRANSIT', 'ARRIVED'].includes(l.status) ? `<button type="button" class="btn muted sm" onclick="KoraDriver.openLoadInCockpit('${K.escJs(l.id)}')" title="${K.esc(K.L('የሹፌር ገጽ', 'Driver Cockpit'))}">${K.ico('truck', 'ic-xs')}</button>` : ''}
-                <button type="button" class="btn muted sm" onclick="KoraFreight.printWaybill('${K.escJs(l.id)}')" title="${K.esc(K.L('Waybill / የጭነት ሰነድ', 'Waybill / BOL'))}">${K.ico('printer', 'ic-xs')}</button>
-                <button type="button" class="btn muted sm" onclick="KoraFreight.openSettlementModal('${K.escJs(l.id)}')" title="${K.esc(K.L('የሂሳብ መግለጫ', 'Settlement'))}">${K.ico('form', 'ic-xs')}</button>
-                ${l.status === 'IN_TRANSIT' ? `<button type="button" class="btn danger sm" onclick="KoraFreight.relayBreakdownUI('${K.escJs(l.id)}')" title="Relay">${K.ico('alert', 'ic-xs')}</button>` : ''}
-              </div>
-            </div>`;
-        }).join('') || `<div style="grid-column:1/-1;">${global.KoraUX ? global.KoraUX.emptyHtml(K.L('ምንም ጭነት የለም', 'No freight loads'), K.L('አዲስ ጭነት ያውጡ ወይም ከገበያ ትዕዛዝ ሲጸድቅ እዚህ ይመጣል', 'Post a load or confirm a marketplace order'), `<button type="button" class="btn teal sm" onclick="KoraFreight.openPostLoadModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.L('ጭነት አውጣ', 'Post Load'))}</span></button>`) : K.esc(K.t('noData'))}</div>`}
-      </div>`;
   }
 
-  function openPostLoadModal() {
+  function formatTruckBadge(vehicleReq, weightKg) {
+    const vc = getVehicleDef(vehicleReq);
+    const shortMap = { PICKUP: 'Pickup', ISUZU_FSR: 'FSR', SINO_20T: 'Eurotracker', FLATBED_40FT: 'Trailer', REEFER: 'Reefer' };
+    const name = shortMap[vc.code] || vc.alias || 'FSR';
+    const tons = weightKg >= 1000 ? `${K.round2(weightKg / 1000)}T` : `${Math.round(weightKg)}kg`;
+    return `${name} · ${tons}`;
+  }
+
+  function buildLoadCardHtml(l, bids) {
+    const sm = LOAD_STATUS_META[l.status] || LOAD_STATUS_META.OPEN;
+    const rate = Number(l.agreedRateEtb ?? l.targetRateEtb ?? 0);
+    const km = Math.max(1, Number(l.distanceKm || 1));
+    const ratePerKm = Math.round(rate / km);
+    const det = calculateDetentionFee(l);
+    const loadBids = bids.filter((b) => K.sameId(b.loadId, l.id) && b.status === 'OPEN');
+    const safeId = K.escJs(l.id);
+    const truckBadge = formatTruckBadge(l.vehicleReq, Number(l.totalWeightKg || 1000));
+    const createdDate = l.date ? K.fmtDateDisplay(l.date) : K.L('ዛሬ', 'Today');
+
+    // Single primary high-contrast thumb-zone CTA per load state
+    let ctaHtml = '';
+    if (l.status === 'OPEN') {
+      if (dispatchMode === 'DRIVER') {
+        if (l.bookingMode === 'INSTANT') {
+          ctaHtml = `<button type="button" class="kf-cta-btn" onclick="KoraFreight.openInstantBookModal('${safeId}')">${K.esc(K.L('ጭነቱን ያዝ', 'Book Load'))}</button>`;
+        } else {
+          ctaHtml = `<button type="button" class="kf-cta-btn" onclick="KoraFreight.openBidModal('${safeId}')">${K.esc(K.L('ጨረታ አስገባ', 'Place Bid'))}${loadBids.length ? ` (${loadBids.length})` : ''}</button>`;
+        }
+      } else if (l.dispatchTier === 'OWN') {
+        ctaHtml = `<button type="button" class="kf-cta-btn" onclick="KoraFreight.openAssignOwnModal('${safeId}')">${K.esc(K.L('መኪና መድብ', 'Assign Fleet'))}</button>`;
+      } else if (l.bookingMode === 'INSTANT') {
+        ctaHtml = `<button type="button" class="kf-cta-btn" onclick="KoraFreight.openInstantBookModal('${safeId}')">${K.esc(K.L('ጭነቱን ያዝ', 'Book Load'))}</button>`;
+      } else {
+        ctaHtml = `<button type="button" class="kf-cta-btn" onclick="KoraFreight.openBidModal('${safeId}')">${K.esc(K.L('ጨረታ', 'Place Bid'))}${loadBids.length ? ` (${loadBids.length})` : ''}</button>`;
+      }
+    } else if (l.status === 'ASSIGNED' || l.status === 'LOADING') {
+      ctaHtml = `<button type="button" class="kf-cta-btn" onclick="KoraFreight.dispatchUI('${safeId}',this)">${K.esc(K.L('ጉዞ ጀምር', 'Start Trip'))}</button>`;
+    } else if (l.status === 'IN_TRANSIT' || l.status === 'ARRIVED') {
+      ctaHtml = `<button type="button" class="kf-cta-btn" onclick="KoraFreight.openEpodModal('${safeId}')">${K.esc(K.L('e-POD ዝጋ', 'Complete e-POD'))}</button>`;
+    } else {
+      ctaHtml = `<button type="button" class="kf-cta-btn" onclick="KoraFreight.openSettlementModal('${safeId}')">${K.esc(K.L('የሂሳብ መግለጫ', 'Settlement'))}</button>`;
+    }
+
+    const refSub = l.assignedDriver
+      ? `${l.assignedDriver} · ${l.assignedPlate}`
+      : `${K.L('የተረጋገጠ ላኪ', 'Verified Shipper')} · ${K.L(sm.am, sm.en)}`;
+
+    return `
+      <article class="kf-card ${l.status === 'DELIVERED' ? 'done' : ''}">
+        <div class="kf-card-top">
+          <div class="kf-payout-wrap">
+            <span class="kf-payout">${K.esc(K.fmtMoney(rate))}</span>
+            <span class="kf-rate-sub">${K.fmtNum(ratePerKm)} ${K.esc(K.L('ብር/ኪ.ሜ', 'ETB/km'))}${det.detentionFeeEtb > 0 ? ` · +${K.fmtNum(det.detentionFeeEtb)} ${K.esc(K.L('መቆያ', 'Det.'))}` : ''}</span>
+          </div>
+          <span class="kf-truck-badge">${K.ico('truck', 'ic-xs')}<span>${K.esc(truckBadge)}</span></span>
+        </div>
+
+        <div class="kf-rail" role="button" tabindex="0" onclick="KoraFreight.openLoadDetailSheet('${safeId}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();KoraFreight.openLoadDetailSheet('${safeId}');}">
+          <div class="kf-stop">
+            <div class="kf-node-col"><span class="kf-dot-pick"></span></div>
+            <div>
+              <div class="kf-stop-title">${K.esc(l.pickupName)}</div>
+              <div class="kf-stop-sub">${K.esc(createdDate)} · ${K.esc(K.L('መነሻ', 'Pickup'))}</div>
+            </div>
+          </div>
+
+          <div class="kf-rail-mid">
+            <div class="kf-dashed-line"></div>
+            <div class="kf-leg-meta">
+              <span>${K.fmtNum(l.distanceKm)} km · ${K.esc(formatDuration(l.etaMinutes || 35))}</span>
+            </div>
+          </div>
+
+          <div class="kf-stop">
+            <div class="kf-node-col"><span class="kf-pin-drop"></span></div>
+            <div>
+              <div class="kf-stop-title">${K.esc(l.dropoffName)}</div>
+              <div class="kf-stop-sub">${K.esc(l.itemSummary)}</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="kf-card-foot">
+          <div class="kf-foot-meta" style="cursor:pointer;" onclick="KoraFreight.openLoadDetailSheet('${safeId}')">
+            <div class="kf-ref-line">
+              <span class="kf-status-dot ${sm.cls}"></span>
+              <span>${K.esc(l.loadNo)}${l.legSeq > 1 ? ` · L${l.legSeq}` : ''}</span>
+              ${l.subOrderNo ? `<span style="color:var(--kf-muted);font-weight:600;">· ${K.esc(l.subOrderNo)}</span>` : ''}
+            </div>
+            <div class="kf-ref-sub">${K.esc(refSub)}</div>
+          </div>
+          <div class="kf-cta-group">
+            <button type="button" class="kf-more-btn" aria-label="${K.esc(K.L('ተጨማሪ', 'Details'))}" onclick="KoraFreight.openLoadDetailSheet('${safeId}')">${K.ico('more', 'ic-sm')}</button>
+            ${ctaHtml}
+          </div>
+        </div>
+      </article>`;
+  }
+
+  function buildMapFirstEmptyStateHtml() {
+    const branches = K.state.branches || [];
+    if (!emptyEst.pickup) emptyEst.pickup = branches[0]?.name || K.L('ዋና መጋዘን', 'Main Warehouse');
+    if (!emptyEst.dropoff) emptyEst.dropoff = K.L('ቦሌ', 'Bole');
+    const calc = calculateFreightRate({ distanceKm: emptyEst.km, weightKg: emptyEst.kg, vehicleClass: emptyEst.veh });
+    const perKm = Math.round(calc.estimatedRateEtb / Math.max(1, calc.distanceKm));
+    const quickVehs = [
+      ['PICKUP', 'Pickup', '1.5T'],
+      ['ISUZU_FSR', 'FSR', '7T'],
+      ['SINO_20T', 'Euro', '20T'],
+      ['FLATBED_40FT', 'Trailer', '35T']
+    ];
+
+    return `
+      <section class="kf-empty-hero">
+        <div class="kf-minimap">
+          <svg viewBox="0 0 420 170" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+            <g stroke="var(--kf-map-road)" stroke-width="1.2" fill="none">
+              <path d="M0 32 H420 M0 78 H420 M0 126 H420 M64 0 V170 M155 0 V170 M260 0 V170 M355 0 V170"/>
+              <path d="M-10 155 Q120 112 220 82 T430 22" stroke-width="2.2"/>
+              <path d="M40 0 Q130 90 280 140 T430 165" stroke-width="1.5"/>
+            </g>
+            <path d="M88 118 C150 112, 185 56, 326 54" fill="none" stroke="var(--kf-map-route)" stroke-width="3" stroke-dasharray="6 5" stroke-linecap="round"/>
+            <circle cx="88" cy="118" r="11" fill="rgba(16, 185, 129, 0.18)"/>
+            <circle cx="88" cy="118" r="5" fill="#10b981"/>
+            <rect x="320" y="48" width="12" height="12" rx="3" fill="var(--kf-text)"/>
+          </svg>
+          <span class="kf-map-badge"><span class="kf-status-dot emerald"></span><span id="kfEstCorridor">${K.esc(emptyEst.pickup)} ➔ ${K.esc(emptyEst.dropoff)}</span></span>
+          <span id="kfEstEtaBadge" class="kf-map-eta">${K.fmtNum(calc.distanceKm)} km · ~${K.esc(formatDuration(calc.etaMinutes))}</span>
+        </div>
+
+        <div class="kf-est-body">
+          <div class="kf-est-head">
+            <div>
+              <div class="kf-est-title">${K.esc(K.L('መንገድ አስላ እና ጭነት አውጣ', 'Estimate Route & Post Load'))}</div>
+              <div id="kfEstSub" class="muted-sm mono">${K.fmtNum(perKm)} ${K.esc(K.L('ብር/ኪ.ሜ', 'ETB/km'))} · ${K.esc(formatTruckBadge(emptyEst.veh, emptyEst.kg))}</div>
+            </div>
+            <span id="kfEstRateVal" class="kf-est-price">${K.esc(K.fmtMoney(calc.estimatedRateEtb))}</span>
+          </div>
+
+          <div class="grid-2">
+            <div>
+              <label class="lbl">${K.esc(K.L('መነሻ', 'Pickup'))}</label>
+              <select id="kfEmPick" class="sel sm" onchange="KoraFreight.updateEmptyEst('pickup',this.value)">
+                ${branches.map((b) => `<option value="${K.esc(b.name)}" ${b.name === emptyEst.pickup ? 'selected' : ''}>${K.esc(b.name)}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="lbl">${K.esc(K.L('መድረሻ', 'Dropoff'))}</label>
+              <input id="kfEmDrop" class="inp sm" value="${K.esc(emptyEst.dropoff)}" oninput="KoraFreight.updateEmptyEst('dropoff',this.value)" placeholder="${K.esc(K.L('ለምሳሌ: ቦሌ / አዳማ', 'e.g. Bole / Adama'))}">
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div>
+              <label class="lbl">${K.esc(K.L('ርቀት (km)', 'Distance (km)'))}</label>
+              <input id="kfEmKm" type="number" min="1" class="inp sm mono" value="${emptyEst.km}" oninput="KoraFreight.updateEmptyEst('km',this.value)">
+            </div>
+            <div>
+              <label class="lbl">${K.esc(K.L('ክብደት (kg)', 'Weight (kg)'))}</label>
+              <input id="kfEmKg" type="number" min="50" class="inp sm mono" value="${emptyEst.kg}" oninput="KoraFreight.updateEmptyEst('kg',this.value)">
+            </div>
+          </div>
+
+          <div class="kf-veh-row" role="radiogroup" aria-label="${K.esc(K.L('የመኪና ዓይነት', 'Truck Class'))}">
+            ${quickVehs.map(([code, lbl, cap]) => `
+              <button type="button" class="kf-veh-btn ${emptyEst.veh === code ? 'on' : ''}" onclick="KoraFreight.updateEmptyEst('veh','${code}')">
+                <span>${lbl}</span><span style="font-size:10px;opacity:0.75;">${cap}</span>
+              </button>`).join('')}
+          </div>
+
+          <button type="button" class="kf-est-cta" onclick="KoraFreight.openPostLoadFromEmpty()">
+            ${K.ico('plus', 'ic-sm')}<span>${K.esc(K.L('መንገድ አስላ እና ጭነት አውጣ', 'Estimate Route & Post Load'))}</span>
+          </button>
+        </div>
+      </section>`;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 9. Slide-Up Filter Sheet & Load Detail Sheet
+  // ---------------------------------------------------------------------------
+  function ensureOverlayEl(id, label, onCloseFn) {
+    let el = document.getElementById(id);
+    if (!el && document?.body) {
+      el = document.createElement('div');
+      el.id = id;
+      el.className = 'kf-sheet-bg';
+      el.setAttribute('role', 'dialog');
+      el.setAttribute('aria-modal', 'true');
+      el.setAttribute('aria-label', label);
+      el.onclick = (e) => { if (e.target === el) onCloseFn(); };
+      document.body.appendChild(el);
+    }
+    return el;
+  }
+
+  function openFilterSheet() {
+    ensureFreightCss();
+    filterSheetOpen = true;
+    renderFilterSheet();
+    K.ui?.ensureBackGuard?.();
+  }
+
+  function closeFilterSheet() {
+    filterSheetOpen = false;
+    const el = document.getElementById('koraFreightFilterOverlay');
+    if (el) { el.classList.remove('open'); el.innerHTML = ''; }
+  }
+
+  function renderFilterSheet() {
+    const el = ensureOverlayEl('koraFreightFilterOverlay', K.L('የጭነት ማጣሪያ', 'Dispatch Filters'), closeFilterSheet);
+    if (!el || !filterSheetOpen) return;
+
+    const previewCnt = getFilteredLoads(false).length;
+    const statusOpts = [
+      ['ALL', K.L('ሁሉም', 'All')],
+      ['OPEN', K.L('ክፍት', 'Open')],
+      ['ASSIGNED', K.L('የተመደቡ', 'Assigned')],
+      ['IN_TRANSIT', K.L('በጉዞ / ደርሷል', 'In Transit')],
+      ['DELIVERED', K.L('ተረክቧል', 'Delivered')]
+    ];
+    const truckOpts = [
+      ['ALL', K.L('ሁሉም መኪና', 'All Trucks')],
+      ['PICKUP', 'Pickup (1.5T)'],
+      ['ISUZU_FSR', 'FSR (7T)'],
+      ['SINO_20T', 'Eurotracker (20T)'],
+      ['FLATBED_40FT', 'Trailer (35T)'],
+      ['REEFER', 'Reefer (15T)']
+    ];
+    const tierOpts = [
+      ['ALL', K.L('ሁሉም ደረጃ', 'All Tiers')],
+      ['OWN', K.L('የራስ መኪና', 'Own Fleet')],
+      ['3PL', 'Contract 3PL'],
+      ['OPEN_BOARD', K.L('ክፍት ገበያ', 'Open Board')]
+    ];
+
+    el.innerHTML = `
+      <div class="kf-sheet">
+        <div class="kf-sheet-handle"></div>
+        <div class="kf-sheet-head">
+          <b>${K.esc(K.L('የጭነት ማጣሪያዎች', 'Dispatch Filters'))}</b>
+          <button type="button" class="icon-btn sm" aria-label="${K.esc(K.t('close'))}" onclick="KoraFreight.closeFilterSheet()">${K.ico('close', 'ic-sm')}</button>
+        </div>
+
+        <div class="kf-sheet-body">
+          <div>
+            <span class="kf-sec-lbl">${K.esc(K.L('የጭነት ሁኔታ (Status)', 'Load Status'))}</span>
+            <div class="kf-chip-wrap">
+              ${statusOpts.map(([k, l]) => `<button type="button" class="kf-f-btn ${boardFilter === k ? 'on' : ''}" onclick="KoraFreight.setBoardFilter('${k}',true)">${K.esc(l)}</button>`).join('')}
+            </div>
+          </div>
+
+          <div>
+            <span class="kf-sec-lbl">${K.esc(K.L('የተሽከርካሪ ዓይነት (Truck Type)', 'Truck Type'))}</span>
+            <div class="kf-chip-wrap">
+              ${truckOpts.map(([k, l]) => `<button type="button" class="kf-f-btn ${vehicleFilter === k ? 'on' : ''}" onclick="KoraFreight.setVehicleFilter('${k}',true)">${K.esc(l)}</button>`).join('')}
+            </div>
+          </div>
+
+          <div>
+            <span class="kf-sec-lbl">${K.esc(K.L('የምደባ ደረጃ', 'Dispatch Tier'))}</span>
+            <div class="kf-chip-wrap">
+              ${tierOpts.map(([k, l]) => `<button type="button" class="kf-f-btn ${tierFilter === k ? 'on' : ''}" onclick="KoraFreight.setTierFilter('${k}',true)">${K.esc(l)}</button>`).join('')}
+            </div>
+          </div>
+
+          <div style="display:flex;gap:8px;padding-top:6px;border-top:1px solid var(--kf-border);">
+            <button type="button" class="kf-ghost-btn" style="flex:1;" onclick="KoraFreight.closeFilterSheet();KoraFreight.openCarriersModal()">${K.ico('truck', 'ic-xs')}<span>${K.esc(K.L('አጓጓዦች', 'Carriers'))} (${ensureCarriers().length})</span></button>
+            <button type="button" class="kf-ghost-btn" style="flex:1;" onclick="KoraFreight.closeFilterSheet();Kora.ui.switchSubTab('fleet')">${K.esc(K.L('የራስ መኪኖች', 'Own Fleet'))} (${(K.state.fleet || []).length})</button>
+          </div>
+        </div>
+
+        <div class="kf-sheet-foot">
+          <button type="button" class="kf-ghost-btn" onclick="KoraFreight.resetFilters(true)">${K.esc(K.L('አጽዳ', 'Reset'))}</button>
+          <button type="button" class="kf-cta-btn" style="flex:1;" onclick="KoraFreight.closeFilterSheet()">${K.esc(K.L(`${previewCnt} ጭነቶችን አሳይ`, `Show ${previewCnt} Loads`))}</button>
+        </div>
+      </div>`;
+    el.classList.add('open');
+  }
+
+  function openLoadDetailSheet(loadId) {
+    ensureFreightCss();
+    detailLoadId = loadId;
+    renderLoadDetailSheet();
+    K.ui?.ensureBackGuard?.();
+  }
+
+  function closeLoadDetailSheet() {
+    detailLoadId = null;
+    const el = document.getElementById('koraLoadDetailOverlay');
+    if (el) { el.classList.remove('open'); el.innerHTML = ''; }
+  }
+
+  function renderLoadDetailSheet() {
+    const el = ensureOverlayEl('koraLoadDetailOverlay', K.L('የጭነት ዝርዝር', 'Load Details'), closeLoadDetailSheet);
+    if (!el || !detailLoadId) return;
+    const l = ensureLoads().find((x) => K.sameId(x.id, detailLoadId));
+    if (!l) { closeLoadDetailSheet(); return; }
+
+    const sm = LOAD_STATUS_META[l.status] || LOAD_STATUS_META.OPEN;
+    const tm = TIER_META[l.dispatchTier] || TIER_META.OWN;
+    const det = calculateDetentionFee(l);
+    const rate = Number(l.agreedRateEtb ?? l.targetRateEtb ?? 0);
+    const topMatch = l.status === 'OPEN' ? rankCarriersForLoad(l)[0] : null;
+    const loadBids = ensureBids().filter((b) => K.sameId(b.loadId, l.id) && b.status === 'OPEN');
+    const safeId = K.escJs(l.id);
+
+    el.innerHTML = `
+      <div class="kf-sheet">
+        <div class="kf-sheet-handle"></div>
+        <div class="kf-sheet-head">
+          <div>
+            <b class="mono" style="font-size:15px;">${K.esc(l.loadNo)}${l.legSeq > 1 ? ` · Leg ${l.legSeq}` : ''}</b>
+            <div class="muted-sm">${K.esc(K.L(tm.am, tm.en))} · ${K.esc(K.L(sm.am, sm.en))}</div>
+          </div>
+          <button type="button" class="icon-btn sm" aria-label="${K.esc(K.t('close'))}" onclick="KoraFreight.closeLoadDetailSheet()">${K.ico('close', 'ic-sm')}</button>
+        </div>
+
+        <div class="kf-sheet-body">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;">
+            <span class="kf-payout">${K.esc(K.fmtMoney(rate))}</span>
+            <span class="kf-truck-badge">${K.esc(formatTruckBadge(l.vehicleReq, l.totalWeightKg))}</span>
+          </div>
+
+          <div class="kf-rail" style="cursor:default;">
+            <div class="kf-stop"><div class="kf-node-col"><span class="kf-dot-pick"></span></div><div><div class="kf-stop-title">${K.esc(l.pickupName)}</div><div class="kf-stop-sub">${K.esc(K.fmtDateDisplay(l.date))}</div></div></div>
+            <div class="kf-rail-mid"><div class="kf-dashed-line"></div><div class="kf-leg-meta">${K.fmtNum(l.distanceKm)} km · ${K.esc(formatDuration(l.etaMinutes || 35))}</div></div>
+            <div class="kf-stop"><div class="kf-node-col"><span class="kf-pin-drop"></span></div><div><div class="kf-stop-title">${K.esc(l.dropoffName)}</div><div class="kf-stop-sub">${K.esc(l.itemSummary)} · ${K.fmtNum(l.totalWeightKg)} kg</div></div></div>
+          </div>
+
+          ${l.assignedDriver ? `<div class="muted-sm">${K.ico('truck', 'ic-xs')} <b>${K.esc(l.assignedDriver)}</b> (${K.esc(l.assignedPlate)})</div>` : (topMatch ? `<div class="muted-sm">★ ${K.esc(K.L('ምርጥ ተዛማጅ', 'Top Match'))}: <b>${K.esc(topMatch.driverName)}</b> (${topMatch.matchScore}% · ${topMatch.deadheadKm}km)</div>` : '')}
+          ${l.status !== 'DELIVERED' && l.status !== 'CANCELLED' ? `<div class="muted-sm mono">${canViewSecretOtp() ? `OTP: <b>${K.esc(l.otpCode)}</b>` : `🔒 ${K.esc(K.L('የገዢ OTP ያስፈልጋል', 'Buyer OTP Required'))}`}${l.gatePassNo ? ` · GP: ${K.esc(l.gatePassNo)}` : ''}${det.detentionFeeEtb > 0 ? ` · ${K.esc(K.L('መቆያ', 'Det.'))}: +${K.fmtNum(det.detentionFeeEtb)}` : ''}</div>` : ''}
+
+          <div class="kf-action-grid">
+            ${l.status === 'OPEN' && l.dispatchTier === 'OWN' ? `<button type="button" class="kf-ghost-btn" onclick="KoraFreight.closeLoadDetailSheet();KoraFreight.openAssignOwnModal('${safeId}')">${K.esc(K.L('የራስ መኪና', 'Own Fleet'))}</button>` : ''}
+            ${l.status === 'OPEN' && l.dispatchTier !== 'OPEN_BOARD' ? `<button type="button" class="kf-ghost-btn" onclick="KoraFreight.escalateUI('${safeId}');KoraFreight.renderLoadDetailSheet()">➔ ${K.esc(l.dispatchTier === 'OWN' ? '3PL' : K.L('ክፍት ገበያ', 'Open Board'))}</button>` : ''}
+            ${l.status === 'OPEN' && l.dispatchTier !== 'OWN' ? `<button type="button" class="kf-ghost-btn" onclick="KoraFreight.closeLoadDetailSheet();KoraFreight.openBidModal('${safeId}')">${K.esc(K.L('ጨረታ', 'Bids'))}${loadBids.length ? ` (${loadBids.length})` : ''}</button>` : ''}
+            ${l.status === 'OPEN' && l.dispatchTier !== 'OWN' ? `<button type="button" class="kf-ghost-btn" onclick="KoraFreight.closeLoadDetailSheet();KoraFreight.openInstantBookModal('${safeId}')">${K.esc(K.L('ፈጣን መያዝ', 'Instant Book'))}</button>` : ''}
+            ${(l.status === 'ASSIGNED' || l.status === 'LOADING') ? `<button type="button" class="kf-ghost-btn" onclick="KoraFreight.closeLoadDetailSheet();KoraFreight.sendLoadToTally('${safeId}')">${K.ico('tally', 'ic-xs')}<span>${K.esc(K.t('sendToTally'))}</span></button>` : ''}
+            ${['ASSIGNED', 'LOADING', 'IN_TRANSIT', 'ARRIVED'].includes(l.status) ? `<button type="button" class="kf-ghost-btn" onclick="KoraFreight.closeLoadDetailSheet();KoraDriver.openLoadInCockpit('${safeId}')">${K.ico('truck', 'ic-xs')}<span>${K.esc(K.L('የሹፌር ገጽ', 'Driver Mode'))}</span></button>` : ''}
+            <button type="button" class="kf-ghost-btn" onclick="KoraFreight.printWaybill('${safeId}')">${K.ico('printer', 'ic-xs')}<span>Waybill / BOL</span></button>
+            <button type="button" class="kf-ghost-btn" onclick="KoraFreight.closeLoadDetailSheet();KoraFreight.openSettlementModal('${safeId}')">${K.ico('form', 'ic-xs')}<span>${K.esc(K.L('የሂሳብ መግለጫ', 'Settlement'))}</span></button>
+            ${l.status === 'IN_TRANSIT' ? `<button type="button" class="kf-ghost-btn" style="color:var(--rose);grid-column:1/-1;" onclick="KoraFreight.closeLoadDetailSheet();KoraFreight.relayBreakdownUI('${safeId}')">${K.ico('alert', 'ic-xs')}<span>${K.esc(K.L('ብልሽት / Relay ጭነት', 'Breakdown Relay'))}</span></button>` : ''}
+          </div>
+        </div>
+      </div>`;
+    el.classList.add('open');
+  }
+
+  // ---------------------------------------------------------------------------
+  // 10. Unified 2-Row Dispatch Hub Renderer (Shipper | Driver, 4 Clean Tabs)
+  // ---------------------------------------------------------------------------
+  function renderDispatchHub(sub, root) {
+    ensureFreightCss();
+    ensureCarriers();
+
+    // Sync mode & active tab cleanly without breaking legacy routes
+    let activeTab = sub || 'board';
+    if (activeTab === 'driver') {
+      dispatchMode = 'DRIVER';
+    } else if (activeTab === 'driver-loads') {
+      dispatchMode = 'DRIVER';
+    } else if (activeTab === 'orders') {
+      activeTab = 'active';
+      dispatchMode = 'SHIPPER';
+    } else if (activeTab === 'board' || activeTab === 'active') {
+      dispatchMode = 'SHIPPER';
+    }
+
+    const loads = ensureLoads();
+    const bids = ensureBids();
+    const activeTripsCnt = loads.filter((l) => ['ASSIGNED', 'LOADING', 'IN_TRANSIT', 'ARRIVED', 'RELAY_NEEDED'].includes(l.status)).length;
+    const openCnt = loads.filter((l) => l.status === 'OPEN').length;
+    const gpCnt = (K.state.gatePasses || []).filter((g) => g.status === 'ISSUED').length;
+    const offQ = K.driver?.getOfflineQueueCount?.() || 0;
+    const filterCnt = getActiveFilterCount();
+    const branches = K.state.branches || [];
+    const curBr = K.state.branchScope || 'all';
+
+    const row2Tabs = dispatchMode === 'DRIVER'
+      ? [
+          { k: 'driver', lbl: K.L('ንቁ ጉዞ', 'Active Trip'), cnt: offQ },
+          { k: 'driver-loads', lbl: K.L('ክፍት ጭነቶች', 'Available Loads'), cnt: openCnt },
+          { k: 'map', lbl: K.L('ካርታ', 'Map'), cnt: 0 }
+        ]
+      : [
+          { k: 'board', lbl: K.L('ጭነቶች', 'Loads'), cnt: loads.length },
+          { k: 'active', lbl: K.L('ንቁ ጉዞዎች', 'Active Trips'), cnt: activeTripsCnt },
+          { k: 'gatepass', lbl: K.L('መውጫ ፈቃድ', 'Gate Pass'), cnt: gpCnt },
+          { k: 'map', lbl: K.L('ካርታ', 'Map'), cnt: 0 }
+        ];
+
+    const showLoadsBody = (activeTab === 'board' || activeTab === 'active' || activeTab === 'driver-loads');
+    const filtered = showLoadsBody
+      ? (activeTab === 'driver-loads'
+        ? getFilteredLoads(false).filter((l) => l.status === 'OPEN')
+        : getFilteredLoads(activeTab === 'active'))
+      : [];
+
+    // Strict Zero Duplicate CTA rule:
+    // Show single FAB ONLY in Shipper populated state (never when Actionable Empty State is visible!)
+    const showEmptyEstimator = (dispatchMode === 'SHIPPER' && activeTab === 'board' && loads.length === 0);
+    const showSingleFab = (dispatchMode === 'SHIPPER' && !showEmptyEstimator && (activeTab === 'board' || activeTab === 'active'));
+
+    root.innerHTML = `
+      <div class="kf-shell">
+        <header class="kf-header">
+          <div class="kf-row1">
+            <div class="kf-brand-col">
+              <span class="kf-h1">${K.esc(K.t('tDispatch'))}</span>
+              ${branches.length > 0 ? `
+                <select class="kf-br-sel" aria-label="${K.esc(K.L('ቅርንጫፍ', 'Branch'))}" onchange="Kora.ui.changeBranchScope(this.value)">
+                  <option value="all" ${curBr === 'all' ? 'selected' : ''}>${K.esc(K.L('ሁሉም', 'All'))}</option>
+                  ${branches.map((b) => `<option value="${K.esc(b.name)}" ${curBr === b.name ? 'selected' : ''}>${K.esc(b.name)}</option>`).join('')}
+                </select>` : ''}
+            </div>
+
+            <div class="kf-mode-seg" role="tablist" aria-label="${K.esc(K.L('ሁነታ', 'Mode'))}">
+              <button type="button" role="tab" aria-selected="${dispatchMode === 'SHIPPER'}" class="kf-mode-btn ${dispatchMode === 'SHIPPER' ? 'on' : ''}" onclick="KoraFreight.setDispatchMode('SHIPPER')">${K.esc(K.L('ላኪ', 'Shipper'))}</button>
+              <button type="button" role="tab" aria-selected="${dispatchMode === 'DRIVER'}" class="kf-mode-btn ${dispatchMode === 'DRIVER' ? 'on' : ''}" onclick="KoraFreight.setDispatchMode('DRIVER')">${K.esc(K.L('ሹፌር', 'Driver'))}</button>
+            </div>
+
+            <button type="button" class="kf-funnel-btn ${filterCnt ? 'active' : ''}" aria-label="${K.esc(K.L('ማጣሪያ', 'Filters'))}" onclick="KoraFreight.openFilterSheet()">
+              <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+              ${filterCnt ? `<span class="kf-dot-badge">${filterCnt}</span>` : ''}
+            </button>
+          </div>
+
+          <nav class="kf-row2" role="tablist" aria-label="${K.esc(K.L('የመላኪያ ክፍሎች', 'Dispatch Sections'))}">
+            ${row2Tabs.map((t) => `
+              <button type="button" role="tab" aria-selected="${activeTab === t.k}" class="kf-tab ${activeTab === t.k ? 'active' : ''}" onclick="Kora.ui.switchSubTab('${t.k}')">
+                <span>${K.esc(t.lbl)}</span>
+                ${t.cnt > 0 ? `<span class="kf-tab-cnt">${t.cnt}</span>` : ''}
+              </button>`).join('')}
+          </nav>
+        </header>
+
+        <div id="kfContentSlot"></div>
+        ${showSingleFab ? `<button type="button" class="kf-fab" onclick="KoraFreight.openPostLoadModal()">${K.ico('plus', 'ic-sm')}<span>${K.esc(K.L('ጭነት አውጣ', 'Post Load'))}</span></button>` : ''}
+      </div>`;
+
+    const slot = document.getElementById('kfContentSlot');
+    if (!slot) return;
+
+    if (activeTab === 'driver') {
+      if (global.KoraDriver) global.KoraDriver.renderDriverCockpit(slot);
+      else slot.innerHTML = `<div class="muted-sm" style="text-align:center;padding:24px;">${K.esc(K.t('noData'))}</div>`;
+      return;
+    }
+    if (activeTab === 'gatepass' || activeTab === 'map' || activeTab === 'fleet') {
+      global.KoraOps?.renderDispatch?.(activeTab, slot);
+      return;
+    }
+
+    if (showEmptyEstimator) {
+      slot.innerHTML = buildMapFirstEmptyStateHtml();
+      return;
+    }
+
+    if (!filtered.length) {
+      slot.innerHTML = `
+        <div class="kf-card" style="align-items:center;text-align:center;padding:28px 18px;">
+          <b style="font-size:15px;">${K.esc(activeTab === 'active' ? K.L('ምንም ንቁ ጉዞ የለም', 'No active trips right now') : K.L('ምንም ተዛማጅ ጭነት አልተገኘም', 'No matching loads'))}</b>
+          <span class="muted-sm">${K.esc(filterCnt ? K.L('ማጣሪያውን በማጽዳት ሁሉንም ጭነቶች ይመልከቱ', 'Clear active filters to see all loads') : K.L('ጭነት ሲመደብና ጉዞ ሲጀምር እዚህ ይታያል', 'Assigned and in-transit loads will appear here'))}</span>
+          ${filterCnt ? `<button type="button" class="kf-cta-btn" style="margin-top:4px;" onclick="KoraFreight.resetFilters()">${K.esc(K.L('ማጣሪያ አጽዳ', 'Clear Filters'))}</button>` : ''}
+        </div>`;
+      return;
+    }
+
+    slot.innerHTML = `<div class="kf-grid">${filtered.map((l) => buildLoadCardHtml(l, bids)).join('')}</div>`;
+  }
+
+  function renderLoadBoard(root) {
+    renderDispatchHub('board', root);
+  }
+
+  function openPostLoadModal(prefill = null) {
+    const pPick = prefill?.pickup || K.state.branches?.[0]?.name || '';
+    const pDrop = prefill?.dropoff || K.L('ቦሌ', 'Bole');
+    const pKm = Math.max(1, Number(prefill?.km || 18));
+    const pKg = Math.max(50, Number(prefill?.kg || 3500));
+    const pVeh = prefill?.veh || 'ISUZU_FSR';
+
     K.ui?.openModal(K.L('አዲስ ጭነት (Smart Pricing)', 'Post Freight Load'), `
       <div class="sub-card">
         <input id="flItem" class="inp sm" placeholder="${K.esc(K.L('የጭነት ዝርዝር (ለምሳሌ: 300 ፍሬ ፌሮ)', 'Cargo description'))}">
         <div class="grid-2">
-          <div><label class="lbl">${K.esc(K.L('መነሻ', 'Pickup'))}</label><select id="flPick" class="sel sm">${(K.state.branches || []).map((b) => `<option value="${K.esc(b.name)}">${K.esc(b.name)}</option>`).join('')}</select></div>
-          <div><label class="lbl">${K.esc(K.t('dropoff'))}</label><input id="flDrop" class="inp sm" value="${K.esc(K.L('ቦሌ', 'Bole'))}"></div>
+          <div><label class="lbl">${K.esc(K.L('መነሻ', 'Pickup'))}</label><select id="flPick" class="sel sm">${(K.state.branches || []).map((b) => `<option value="${K.esc(b.name)}" ${b.name === pPick ? 'selected' : ''}>${K.esc(b.name)}</option>`).join('')}</select></div>
+          <div><label class="lbl">${K.esc(K.t('dropoff'))}</label><input id="flDrop" class="inp sm" value="${K.esc(pDrop)}"></div>
         </div>
         <div class="grid-3">
-          <div><label class="lbl">${K.esc(K.L('ርቀት (km)', 'Dist (km)'))}</label><input id="flKm" type="number" min="1" class="inp sm mono" value="18" oninput="KoraFreight.recalcPostRate()"></div>
-          <div><label class="lbl">${K.esc(K.L('ክብደት (kg)', 'Weight (kg)'))}</label><input id="flKg" type="number" min="50" class="inp sm mono" value="3500" oninput="KoraFreight.recalcPostRate()"></div>
-          <div><label class="lbl">${K.esc(K.L('መኪና', 'Vehicle'))}</label><select id="flVeh" class="sel sm" onchange="KoraFreight.recalcPostRate()">${VEHICLE_CLASSES.map((v) => `<option value="${v.code}" ${v.code === 'ISUZU_FSR' ? 'selected' : ''}>${K.esc(K.L(v.am, v.en))}</option>`).join('')}</select></div>
+          <div><label class="lbl">${K.esc(K.L('ርቀት (km)', 'Dist (km)'))}</label><input id="flKm" type="number" min="1" class="inp sm mono" value="${pKm}" oninput="KoraFreight.recalcPostRate()"></div>
+          <div><label class="lbl">${K.esc(K.L('ክብደት (kg)', 'Weight (kg)'))}</label><input id="flKg" type="number" min="50" class="inp sm mono" value="${pKg}" oninput="KoraFreight.recalcPostRate()"></div>
+          <div><label class="lbl">${K.esc(K.L('መኪና', 'Vehicle'))}</label><select id="flVeh" class="sel sm" onchange="KoraFreight.recalcPostRate()">${VEHICLE_CLASSES.map((v) => `<option value="${v.code}" ${v.code === pVeh ? 'selected' : ''}>${K.esc(K.L(v.am, v.en))}</option>`).join('')}</select></div>
         </div>
         <div id="flPriceBreak" class="muted-sm mono" style="padding:4px 0;"></div>
         <div class="grid-2">
@@ -1400,9 +2200,41 @@
     assignOwnFleet, instantBookLoad, placeBid, acceptBid,
     sendLoadToTally, dispatchLoadInTransit, onTallyCommitted,
     triggerRelayBreakdown, evaluateGeofence, recordTelemetryPing, parseQrOtp, submitEpod,
-    getOpenBoardCount, renderLoadBoard,
-    setBoardFilter(f) { boardFilter = f || 'ALL'; K.vib(10); K.ui?.renderView?.(); },
-    setVehicleFilter(v) { vehicleFilter = v || 'ALL'; K.vib(10); K.ui?.renderView?.(); },
+    getOpenBoardCount, renderDispatchHub, renderLoadBoard, formatDuration, buildLoadCardHtml, buildMapFirstEmptyStateHtml,
+    isFilterOpen() { return Boolean(filterSheetOpen); },
+    isDetailOpen() { return Boolean(detailLoadId); },
+    openFilterSheet, closeFilterSheet, renderFilterSheet,
+    openLoadDetailSheet, closeLoadDetailSheet, renderLoadDetailSheet,
+    setDispatchMode(mode) {
+      dispatchMode = mode === 'DRIVER' ? 'DRIVER' : 'SHIPPER';
+      K.vib(10);
+      K.ui?.switchSubTab?.(dispatchMode === 'DRIVER' ? 'driver' : 'board');
+    },
+    setBoardFilter(f, fromSheet = false) { boardFilter = f || 'ALL'; K.vib(10); if (fromSheet) renderFilterSheet(); K.ui?.renderView?.(); },
+    setVehicleFilter(v, fromSheet = false) { vehicleFilter = v || 'ALL'; K.vib(10); if (fromSheet) renderFilterSheet(); K.ui?.renderView?.(); },
+    setTierFilter(t, fromSheet = false) { tierFilter = t || 'ALL'; K.vib(10); if (fromSheet) renderFilterSheet(); K.ui?.renderView?.(); },
+    resetFilters(fromSheet = false) {
+      boardFilter = 'ALL'; vehicleFilter = 'ALL'; tierFilter = 'ALL';
+      if (fromSheet) renderFilterSheet();
+      K.ui?.renderView?.();
+    },
+    updateEmptyEst(key, val) {
+      if (key === 'km') emptyEst.km = Math.max(1, Number(val || 1));
+      else if (key === 'kg') emptyEst.kg = Math.max(50, Number(val || 50));
+      else emptyEst[key] = String(val || '');
+      const calc = calculateFreightRate({ distanceKm: emptyEst.km, weightKg: emptyEst.kg, vehicleClass: emptyEst.veh });
+      const perKm = Math.round(calc.estimatedRateEtb / Math.max(1, calc.distanceKm));
+      const rateEl = document.getElementById('kfEstRateVal');
+      const subEl = document.getElementById('kfEstSub');
+      const etaEl = document.getElementById('kfEstEtaBadge');
+      const corEl = document.getElementById('kfEstCorridor');
+      if (rateEl) rateEl.textContent = K.fmtMoney(calc.estimatedRateEtb);
+      if (subEl) subEl.textContent = `${K.fmtNum(perKm)} ${K.L('ብር/ኪ.ሜ', 'ETB/km')} · ${formatTruckBadge(emptyEst.veh, emptyEst.kg)}`;
+      if (etaEl) etaEl.textContent = `${K.fmtNum(calc.distanceKm)} km · ~${formatDuration(calc.etaMinutes)}`;
+      if (corEl) corEl.textContent = `${emptyEst.pickup} ➔ ${emptyEst.dropoff || K.L('መድረሻ', 'Dropoff')}`;
+      if (key === 'veh') K.ui?.renderView?.();
+    },
+    openPostLoadFromEmpty() { openPostLoadModal({ ...emptyEst }); },
     openPostLoadModal, recalcPostRate, savePostLoadModal,
     openAssignOwnModal,
     canViewSecretOtp, captureRealGps, scanEpodQrCamera, buildWaybillHtml, printWaybill,

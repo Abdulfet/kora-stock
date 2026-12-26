@@ -1300,7 +1300,11 @@
     function renderSubTabs() {
       const bar = document.getElementById('subTabsBar');
       const main = K.state.activeMainTab;
-      if (main.startsWith('setup:')) {
+      if (
+        main.startsWith('setup:') ||
+        (main === 'market' && K.state.cfg.modCommercePro !== false && window.KoraCommerce && window.KoraCommercePdp) ||
+        (main === 'dispatch' && K.state.cfg.modFreightBoard !== false && window.KoraFreight)
+      ) {
         bar.innerHTML = '';
         bar.style.display = 'none';
         return;
@@ -1390,7 +1394,7 @@
       else if (main === 'warehouse') KoraOps.renderWarehouse(sub, root);
       else if (main === 'market') (K.state.cfg.modCommercePro !== false && window.KoraCommerce ? KoraCommerce.renderMarket(sub, root) : KoraAdmin.renderMarket(sub, root));
       else if (main === 'tally') KoraOps.renderTally(sub, root);
-      else if (main === 'dispatch') (sub === 'board' && K.state.cfg.modFreightBoard !== false && window.KoraFreight ? KoraFreight.renderLoadBoard(root) : (sub === 'driver' && K.state.cfg.modFreightBoard !== false && window.KoraDriver ? KoraDriver.renderDriverCockpit(root) : KoraOps.renderDispatch(sub, root)));
+      else if (main === 'dispatch') (K.state.cfg.modFreightBoard !== false && window.KoraFreight ? KoraFreight.renderDispatchHub(sub, root) : KoraOps.renderDispatch(sub, root));
       else if (main.startsWith('setup:')) KoraAdmin.renderSetupPage(main.slice(6), root);
       if (routeChanged && root && main !== 'tally') {
         root.classList.remove('ks-anim');
@@ -1474,6 +1478,9 @@
         document.getElementById('mainModal')?.classList.contains('open') ||
         document.getElementById('drawer')?.classList.contains('open') ||
         window.KoraCommercePdp?.isPdpOpen?.() ||
+        window.KoraCommercePdp?.isFilterOpen?.() ||
+        window.KoraFreight?.isFilterOpen?.() ||
+        window.KoraFreight?.isDetailOpen?.() ||
         KoraGrid?.isOpen() ||
         K.state.activeMainTab === 'tally' ||
         searchOpen
@@ -1486,6 +1493,10 @@
       if (document.getElementById('pickerModal')?.classList.contains('open')) { closePicker(); if (hasAnyOverlay()) ensureBackGuard(); return; }
       if (document.getElementById('mainModal')?.classList.contains('open')) { closeModal(); if (hasAnyOverlay()) ensureBackGuard(); return; }
       if (document.getElementById('drawer')?.classList.contains('open')) { closeDrawer(); if (hasAnyOverlay()) ensureBackGuard(); return; }
+      if (window.KoraFreight?.isDetailOpen?.()) { window.KoraFreight.closeLoadDetailSheet(); if (hasAnyOverlay()) ensureBackGuard(); return; }
+      if (window.KoraFreight?.isFilterOpen?.()) { window.KoraFreight.closeFilterSheet(); if (hasAnyOverlay()) ensureBackGuard(); return; }
+      if (window.KoraCommercePdp?.isFilterOpen?.()) { window.KoraCommercePdp.closeFilterSheet(); if (hasAnyOverlay()) ensureBackGuard(); return; }
+      if (window.KoraCommercePdp?.isPdpOpen?.()) { window.KoraCommercePdp.closePdpSheet(); if (hasAnyOverlay()) ensureBackGuard(); return; }
       if (KoraGrid?.isOpen()) { KoraGrid.close(); if (hasAnyOverlay()) ensureBackGuard(); return; }
       if (K.state.activeMainTab === 'tally') { exitTallyFocus(); return; }
       if (searchOpen) { K.ui.closeSearch(); return; }
@@ -1501,6 +1512,9 @@
         if (topModal?.id === 'pickerModal') { closePicker(); return; }
         if (topModal?.id === 'mainModal') { closeModal(); return; }
         if (document.getElementById('drawer')?.classList.contains('open')) { closeDrawer(); return; }
+        if (window.KoraFreight?.isDetailOpen?.()) { window.KoraFreight.closeLoadDetailSheet(); return; }
+        if (window.KoraFreight?.isFilterOpen?.()) { window.KoraFreight.closeFilterSheet(); return; }
+        if (window.KoraCommercePdp?.isFilterOpen?.()) { window.KoraCommercePdp.closeFilterSheet(); return; }
         if (window.KoraCommercePdp?.isPdpOpen?.()) { window.KoraCommercePdp.closePdpSheet(); return; }
       if (KoraGrid?.isOpen()) { KoraGrid.close(); return; }
         if (searchOpen) { K.ui.closeSearch(); return; }

@@ -22,42 +22,48 @@
     const st = document.createElement('style');
     st.id = 'koraDriverCss';
     st.textContent = `
-      .kfd-shell { display: flex; flex-direction: column; gap: 12px; padding-bottom: 12px; }
+      .kfd-shell { display: flex; flex-direction: column; gap: 14px; padding-bottom: 16px; }
       .kfd-hero {
-        border-radius: 20px; padding: 16px; display: flex; flex-direction: column; gap: 10px;
-        background: var(--surface); border: 1.5px solid var(--border-strong);
-        box-shadow: var(--card-highlight), var(--card-shadow);
+        border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 12px;
+        background: #131822; border: 1px solid rgba(255, 255, 255, 0.085);
       }
-      [data-theme="light"] .kfd-hero { background: #ffffff; border: 2px solid #0f172a; color: #020617; }
-      .kfd-route { font-size: 18px; font-weight: 800; line-height: 1.25; letter-spacing: -0.01em; }
+      [data-theme="light"] .kfd-hero { background: #ffffff; border: 1px solid rgba(15, 23, 42, 0.11); color: #0f172a; }
+      .kfd-route { font-size: 17px; font-weight: 800; line-height: 1.35; letter-spacing: -0.01em; }
       .kfd-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
       .kfd-stat {
-        background: var(--surface-deep); border: 1px solid var(--border); border-radius: 14px;
+        background: #1b2230; border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 12px;
         padding: 10px 8px; text-align: center;
       }
-      [data-theme="light"] .kfd-stat { background: #f1f5f9; border: 1.5px solid #94a3b8; }
-      .kfd-stat-l { display: block; font-size: 10.5px; color: var(--muted); font-weight: 700; }
-      .kfd-stat-v { font-size: 16px; font-weight: 800; font-family: ui-monospace, monospace; }
-      .kfd-thumb-dock {
-        display: flex; flex-direction: column; gap: 9px; margin-top: 4px;
-      }
+      [data-theme="light"] .kfd-stat { background: #f5f7fa; border: 1px solid rgba(15, 23, 42, 0.08); }
+      .kfd-stat-l { display: block; font-size: 11px; color: var(--muted); font-weight: 600; margin-bottom: 2px; }
+      .kfd-stat-v { font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; }
+      .kfd-thumb-dock { display: flex; flex-direction: column; gap: 10px; margin-top: 2px; }
       .kfd-primary-btn {
-        width: 100%; min-height: 60px; border-radius: 18px; border: none;
-        font-size: 16px; font-weight: 800; display: flex; align-items: center; justify-content: center; gap: 9px;
-        box-shadow: 0 8px 22px rgba(20, 184, 166, 0.28);
+        width: 100%; min-height: 56px; border-radius: 14px; border: 1px solid transparent;
+        font-size: 15.5px; font-weight: 800; display: flex; align-items: center; justify-content: center; gap: 8px;
+        cursor: pointer; transition: opacity 0.14s ease;
       }
-      .kfd-primary-btn.teal { background: linear-gradient(180deg, #14b8a6 0%, #0d9488 100%); color: #022c22; }
-      .kfd-primary-btn.emerald { background: linear-gradient(180deg, #10b981 0%, #059669 100%); color: #022c22; }
-      .kfd-primary-btn.amber { background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%); color: #1c1000; }
-      [data-theme="light"] .kfd-primary-btn.teal,
-      [data-theme="light"] .kfd-primary-btn.emerald { color: #ffffff; }
+      .kfd-primary-btn:active { opacity: 0.9; }
+      .kfd-primary-btn.teal { background: #0d9488; color: #ffffff; }
+      .kfd-primary-btn.emerald { background: #059669; color: #ffffff; }
+      .kfd-primary-btn.amber { background: #d97706; color: #ffffff; }
       .kfd-sec-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
       .kfd-sec-btn {
-        min-height: 48px; border-radius: 14px; border: 1.5px solid var(--border-strong);
-        background: var(--surface); color: var(--text); font-size: 13px; font-weight: 700;
-        display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+        min-height: 46px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.10);
+        background: #131822; color: var(--text); font-size: 13px; font-weight: 600;
+        display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer;
       }
-      [data-theme="light"] .kfd-sec-btn { border-color: #334155; background: #ffffff; color: #020617; }
+      [data-theme="light"] .kfd-sec-btn { border-color: rgba(15, 23, 42, 0.12); background: #ffffff; color: #0f172a; }
+      .kfd-road-row { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+      .kfd-road-row::-webkit-scrollbar { display: none; }
+      .kfd-road-btn {
+        min-height: 36px; padding: 0 12px; border-radius: 10px; white-space: nowrap; flex-shrink: 0;
+        background: #131822; border: 1px solid rgba(255, 255, 255, 0.08); color: var(--muted);
+        font-size: 12px; font-weight: 600; cursor: pointer;
+      }
+      .kfd-road-btn.on { background: #1b2230; border-color: rgba(255, 255, 255, 0.22); color: var(--text); }
+      [data-theme="light"] .kfd-road-btn { background: #ffffff; border-color: rgba(15, 23, 42, 0.10); }
+      [data-theme="light"] .kfd-road-btn.on { background: #0f172a; border-color: #0f172a; color: #ffffff; }
     `;
     document.head.appendChild(st);
   }
@@ -245,7 +251,7 @@
     }
 
     const roadChips = Object.entries(K.freight?.ROAD_CONDITIONS || {}).map(([k, v]) =>
-      `<button type="button" class="f-chip ${(load.roadCondition || 'SMOOTH') === k ? 'on' : ''}" onclick="KoraDriver.setRoadCondition('${K.escJs(load.id)}','${k}')">${K.esc(K.L(v.am, v.en))}</button>`
+      `<button type="button" class="kfd-road-btn ${(load.roadCondition || 'SMOOTH') === k ? 'on' : ''}" onclick="KoraDriver.setRoadCondition('${K.escJs(load.id)}','${k}')">${K.esc(K.L(v.am, v.en))}</button>`
     ).join('');
 
     root.innerHTML = `
@@ -278,7 +284,7 @@
           </div>
         </div>
 
-        <div class="chip-row" aria-label="Road Condition">${roadChips}</div>
+        <div class="kfd-road-row" aria-label="Road Condition">${roadChips}</div>
 
         <div class="kfd-thumb-dock">
           ${primaryBtnHtml}
