@@ -173,7 +173,12 @@
       specs: listing.specs && typeof listing.specs === 'object' ? { ...listing.specs } : {},
       phone: listing.phone || '',
       telegram: listing.telegram || '',
-      photoRef: listing.photoRef || ''
+      photoRef: listing.photoRef || '',
+      photoUrl: listing.photoUrl || '',
+      images: Array.isArray(listing.images) ? listing.images : [],
+      allowBrokers: Boolean(listing.allowBrokers),
+      commissionType: listing.commissionType === 'FIXED_UNIT' ? 'FIXED_UNIT' : 'PERCENT',
+      commissionValue: Math.max(0, Number(listing.commissionValue || 0))
     };
   }
 
@@ -308,7 +313,9 @@
   // ---------------------------------------------------------------------------
   // 5. Publish Catalog Item to Marketplace Pro Modal (Alibaba Tiered Pricing)
   // ---------------------------------------------------------------------------
-  function publishItemListing({ itemId, visibility = 'PUBLIC_MARKET', titleAm, titleEn = '', baseUom = 'PCS', moq = 1, basePrice = 0, incoterm = 'LOCAL_DELIVERY', leadTimeHrs = 24, tiers = [], specs = {}, location = '' }) {
+  let pubDraftImages = [];
+
+  function publishItemListing({ itemId, visibility = 'PUBLIC_MARKET', titleAm, titleEn = '', baseUom = 'PCS', moq = 1, basePrice = 0, incoterm = 'LOCAL_DELIVERY', leadTimeHrs = 24, tiers = [], specs = {}, location = '', images = null, allowBrokers = false, commissionType = 'PERCENT', commissionValue = 0 }) {
     const it = (K.state.inventory || []).find((x) => K.sameId(x.id, itemId));
     if (!it) return { ok: false, error: 'ITEM_NOT_FOUND' };
     if (!Array.isArray(K.state.mktListings)) K.state.mktListings = [];
@@ -338,6 +345,14 @@
         batch: String(specs.batch || '').trim()
       } : {},
       location: String(location || '').trim(),
+      allowBrokers: Boolean(allowBrokers),
+      commissionType: commissionType === 'FIXED_UNIT' ? 'FIXED_UNIT' : 'PERCENT',
+      commissionValue: Boolean(allowBrokers) ? K.round2(Math.max(0, Number(commissionValue || 0))) : 0,
+      ...(Array.isArray(images) ? {
+        images: images.slice(0, 5),
+        photoRef: (images.find((x) => x.isCover) || images[0])?.photoRef || '',
+        photoUrl: (images.find((x) => x.isCover) || images[0])?.publicUrl || ''
+      } : {}),
       isActive: true,
       updatedAt: Date.now()
     };
@@ -367,12 +382,88 @@
         p_currency: 'ETB', p_base_price_minor: Math.round(price * 100),
         p_visibility: payload.visibility, p_incoterm: payload.incoterm, p_lead_time_hrs: payload.leadTimeHrs,
         p_specs: payload.specs || {}, p_location: payload.location || '',
-        p_tiers: cleanTiers.map((t) => ({ min_qty: t.minQty, unit_price_minor: Math.round(t.unitPrice * 100) }))
+        p_tiers: cleanTiers.map((t) => ({ min_qty: t.minQty, unit_price_minor: Math.round(t.unitPrice * 100) })),
+        p_allow_brokers: payload.allowBrokers,
+        p_commission_type: payload.commissionType,
+        p_commission_value: payload.commissionValue
       },
       label: `PUBLISH: ${it.name}`
     });
 
     return { ok: true, listing: buildSafeListingView({ ...listing, isPublished: true }, it) };
+  }
+
+  function renderPubPhotosGrid() {
+    const host = document.getElementById('pubPhotoGrid');
+    if (!host) return;
+    const slots = pubDraftImages.map((im, idx) => {
+      const src = K.media?.resolveImageSrc?.(im) || K.getSafeImgSrc(im.publicUrl || K.getAttachment(im.photoRef));
+      return `
+        <div style="position:relative;aspect-ratio:1/1;border-radius:10px;overflow:hidden;border:${im.isCover ? '2px solid var(--teal)' : '1px solid var(--border)'};background:var(--surface-deep);">
+          ${src ? `<img src="${K.esc(src)}" style="width:100%;height:100%;object-fit:cover;display:block;cursor:pointer;" onclick="KoraCommerce.setPubCoverPhoto(${idx})" title="${K.esc(K.L('ዋና ፎቶ አድርግ', 'Set as cover'))}">` : ''}
+          ${im.isCover
+            ? `<span style="position:absolute;left:4px;bottom:4px;background:var(--teal);color:#fff;font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:6px;">${K.esc(K.L('ዋና', 'Cover'))}</span>`
+            : `<button type="button" style="position:absolute;left:4px;bottom:4px;background:rgba(0,0,0,0.68);color:#fff;border:none;font-size:9.5px;font-weight:600;padding:2px 6px;border-radius:6px;cursor:pointer;" onclick="KoraCommerce.setPubCoverPhoto(${idx})">${K.esc(K.L('ዋና?', 'Cover'))}</button>`}
+          <button type="button" aria-label="${K.esc(K.t('close'))}" style="position:absolute;top:4px;right:4px;width:24px;height:24px;border-radius:999px;border:none;background:rgba(15,23,42,0.85);color:#fff;font-size:13px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;" onclick="KoraCommerce.removePubPhoto(${idx})">×</button>
+        </div>`;
+    }).join('');
+    host.innerHTML = slots || `<div class="muted-sm" style="grid-column:1/-1;text-align:center;padding:12px 6px;">${K.esc(K.L('እስከ 5 ፎቶ ከካሜራ ወይም ከጋለሪ ይምረጡ (ራስ-ሰር ~150KB ይጨመቃል)', 'Add up to 5 photos from Camera or Gallery (auto-compressed ~150KB)'))}</div>`;
+    const cntEl = document.getElementById('pubPhotoCnt');
+    if (cntEl) cntEl.textContent = `${pubDraftImages.length}/5`;
+  }
+
+  async function onPubPhotoPick(inputEl) {
+    const files = Array.from(inputEl?.files || []);
+    if (inputEl) inputEl.value = '';
+    if (!files.length) return;
+    const remaining = Math.max(0, 5 - pubDraftImages.length);
+    if (remaining <= 0) { K.ui?.toast(K.L('ከፍተኛው 5 ፎቶ ብቻ ነው', 'Maximum 5 photos per product'), 'warn'); return; }
+
+    K.ui?.toast(K.L('ፎቶ በመጨመቅ ላይ (~150KB)...', 'Compressing photos (~150KB)...'));
+    const itemId = document.getElementById('pubItem')?.value || '';
+    const existingListing = (K.state.mktListings || []).find((l) => K.sameId(l.itemId, itemId));
+
+    for (const f of files.slice(0, remaining)) {
+      try {
+        const up = await K.media.uploadListingImage({
+          listingId: existingListing?.id || '',
+          file: f,
+          isCover: pubDraftImages.length === 0
+        });
+        if (up.ok && up.image) {
+          pubDraftImages.push({ ...up.image, isCover: pubDraftImages.length === 0, sortOrder: pubDraftImages.length });
+        } else {
+          K.ui?.toast(K.formatError(up.error) || up.error, 'err');
+        }
+      } catch (err) {
+        K.ui?.toast(err?.message || 'Upload failed', 'err');
+      }
+    }
+    renderPubPhotosGrid();
+    K.ui?.toast(K.L('ፎቶ ተጨምሯል ✓', 'Photo added ✓'), 'ok');
+  }
+
+  function setPubCoverPhoto(idx) {
+    pubDraftImages.forEach((im, i) => { im.isCover = (i === idx); });
+    renderPubPhotosGrid();
+  }
+
+  function removePubPhoto(idx) {
+    const rem = pubDraftImages.splice(idx, 1)[0];
+    if (pubDraftImages.length && !pubDraftImages.some((im) => im.isCover)) pubDraftImages[0].isCover = true;
+    pubDraftImages.forEach((im, i) => { im.sortOrder = i; });
+    if (rem?.id && K.isUuid?.(rem.id)) {
+      const itemId = document.getElementById('pubItem')?.value || '';
+      const ex = (K.state.mktListings || []).find((l) => K.sameId(l.itemId, itemId));
+      if (ex) K.media?.deleteListingImage?.({ listingId: ex.id, imageId: rem.id }).catch(() => {});
+    }
+    renderPubPhotosGrid();
+  }
+
+  function togglePubCommFields() {
+    const on = Boolean(document.getElementById('pubAllowBrk')?.checked);
+    const wrap = document.getElementById('pubCommWrap');
+    if (wrap) wrap.style.display = on ? 'grid' : 'none';
   }
 
   function openPublishModal(preselectItemId = null) {
@@ -385,6 +476,10 @@
     const baseP = Number(ex?.basePrice ?? it.sellPrice ?? 0);
     const t1 = ex?.tiers?.[0] || { minQty: 10, unitPrice: baseP > 0 ? K.round2(baseP * 0.95) : 0 };
     const t2 = ex?.tiers?.[1] || { minQty: 50, unitPrice: baseP > 0 ? K.round2(baseP * 0.9) : 0 };
+
+    pubDraftImages = Array.isArray(ex?.images) && ex.images.length
+      ? ex.images.map((im, i) => ({ ...im, sortOrder: i }))
+      : (ex?.photoRef || ex?.photoUrl ? [{ id: 'cover_0', photoRef: ex.photoRef || '', publicUrl: ex.photoUrl || '', isCover: true, sortOrder: 0 }] : []);
 
     K.ui?.openModal(K.L('ወደ ገበያ አሳትም (B2B / B2C)', 'Publish to Market (B2B / B2C)'), `
       <div class="sub-card">
@@ -413,8 +508,47 @@
           </div>
         </div>
       </div>
+
       <div class="sub-card">
-        <b style="font-size:12px;color:var(--teal);">${K.esc(K.L('የጅምላ ዋጋ ደረጃዎች (Alibaba Tiered Pricing)', 'Bulk Price Tiers'))}</b>
+        <div class="card-row">
+          <b style="font-size:12.5px;">${K.esc(K.L('የምርት ፎቶዎች (እስከ 5)', 'Product Photos (Max 5)'))}</b>
+          <span id="pubPhotoCnt" class="mono muted-sm">${pubDraftImages.length}/5</span>
+        </div>
+        <div id="pubPhotoGrid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0;"></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <label class="btn muted sm" style="min-height:44px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;">
+            ${K.ico('camera', 'ic-xs')}<span>${K.esc(K.L('ካሜራ', 'Camera'))}</span>
+            <input type="file" accept="image/*" capture="environment" style="display:none;" onchange="KoraCommerce.onPubPhotoPick(this)">
+          </label>
+          <label class="btn soft-primary sm" style="min-height:44px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;">
+            ${K.ico('plus', 'ic-xs')}<span>${K.esc(K.L('ጋለሪ (Gallery)', 'Gallery'))}</span>
+            <input type="file" accept="image/webp,image/jpeg,image/png" multiple style="display:none;" onchange="KoraCommerce.onPubPhotoPick(this)">
+          </label>
+        </div>
+      </div>
+
+      <div class="sub-card">
+        <label class="chk-row" style="min-height:42px;">
+          <input id="pubAllowBrk" type="checkbox" ${ex?.allowBrokers ? 'checked' : ''} onchange="KoraCommerce.togglePubCommFields()">
+          <span style="font-weight:700;">${K.esc(K.L('ኮሚሽን ይፈቀድ (Allow Brokers / Share & Earn)', 'Allow Brokers & Commission'))}</span>
+        </label>
+        <div id="pubCommWrap" class="grid-2" style="display:${ex?.allowBrokers ? 'grid' : 'none'};margin-top:6px;">
+          <div>
+            <label class="lbl">${K.esc(K.L('የኮሚሽን ዓይነት', 'Commission Type'))}</label>
+            <select id="pubCommType" class="sel sm">
+              <option value="PERCENT" ${(ex?.commissionType || 'PERCENT') === 'PERCENT' ? 'selected' : ''}>${K.esc(K.L('በፐርሰንት (%)', 'Percentage (%)'))}</option>
+              <option value="FIXED_UNIT" ${ex?.commissionType === 'FIXED_UNIT' ? 'selected' : ''}>${K.esc(K.L('ቋሚ ብር / ፍሬ (ETB)', 'Fixed ETB / Unit'))}</option>
+            </select>
+          </div>
+          <div>
+            <label class="lbl">${K.esc(K.L('የኮሚሽን መጠን', 'Commission Value'))}</label>
+            <input id="pubCommVal" type="number" min="0" step="any" class="inp sm mono" value="${Number(ex?.commissionValue || 5)}">
+          </div>
+        </div>
+      </div>
+
+      <div class="sub-card">
+        <b style="font-size:12px;color:var(--teal);">${K.esc(K.L('የጅምላ ዋጋ ደረጃዎች (Tiered Pricing)', 'Bulk Price Tiers'))}</b>
         <div class="grid-2">
           <div><label class="lbl">${K.esc(K.L('ደረጃ 1 ዝቅተኛ ብዛት', 'Tier 1 Min Qty'))}</label><input id="pubT1Q" type="number" min="2" class="inp sm mono" value="${t1.minQty}"></div>
           <div><label class="lbl">${K.esc(K.L('ደረጃ 1 ዋጋ (ETB)', 'Tier 1 Price'))}</label><input id="pubT1P" type="number" min="0" step="any" class="inp sm mono" value="${t1.unitPrice}"></div>
@@ -437,6 +571,7 @@
       </div>`, `
       <button type="button" class="btn muted" onclick="Kora.ui.closeModal()">${K.esc(K.t('cancel'))}</button>
       <button type="button" class="btn teal" onclick="KoraCommerce.savePublishModal()">${K.esc(K.L('አሳትም', 'Publish'))}</button>`);
+    renderPubPhotosGrid();
   }
 
   function savePublishModal() {
@@ -446,6 +581,10 @@
     const q2 = Number(document.getElementById('pubT2Q')?.value || 0), p2 = Number(document.getElementById('pubT2P')?.value || 0);
     if (q1 > 1 && p1 > 0) tiers.push({ minQty: q1, unitPrice: p1 });
     if (q2 > 1 && p2 > 0) tiers.push({ minQty: q2, unitPrice: p2 });
+
+    const allowBrokers = Boolean(document.getElementById('pubAllowBrk')?.checked);
+    const commissionType = document.getElementById('pubCommType')?.value || 'PERCENT';
+    const commissionValue = Number(document.getElementById('pubCommVal')?.value || 0);
 
     const res = publishItemListing({
       itemId,
@@ -457,6 +596,10 @@
       visibility: document.getElementById('pubVis')?.value || 'PUBLIC_MARKET',
       incoterm: document.getElementById('pubInco')?.value || 'LOCAL_DELIVERY',
       tiers,
+      images: pubDraftImages.slice(0, 5),
+      allowBrokers,
+      commissionType,
+      commissionValue,
       specs: {
         size: document.getElementById('pubSpSize')?.value || '',
         thickness: document.getElementById('pubSpThk')?.value || '',
@@ -464,12 +607,10 @@
         batch: document.getElementById('pubSpBat')?.value || ''
       }
     });
-    if (!res.ok) { K.ui?.toast(K.formatError(res.error, res), 'err'); return; }
+    if (!res.ok) { K.ui?.toast(K.formatError(res.error), 'err'); return; }
     K.ui?.closeModal(); K.ui?.renderView?.(); K.ui?.toast(K.t('savedOk'), 'ok');
   }
 
-  // ---------------------------------------------------------------------------
-  // 6. Multi-UoM Order Configurator + Atomic Hold Modal & FX Settings Modal
   // ---------------------------------------------------------------------------
   function openOrderConfigModal(listingId) {
     const all = getAllMarketplaceListings('all');
@@ -909,6 +1050,7 @@
         });
       }
 
+      K.affiliate?.recordPendingCommissionForSubOrder?.(sub);
       ensureSubOrders().unshift(sub);
       parentOrder.subOrderIds.push(sub.id);
       subOrders.push(sub);
@@ -932,7 +1074,8 @@
           p_fx_rate: fxSnapshot, p_freight_minor: Math.round(subFreight * 100),
           p_tax_minor: Math.round(subTax * 100),
           p_shipping_json: { buyer: buyerDisplay, address: parentOrder.deliveryAddress },
-          p_lines: ckLines
+          p_lines: ckLines,
+          p_ref_code: K.affiliate?.getActiveReferral?.()?.refCode || null
         },
         label: `ORDER: ${subNo}`
       });
@@ -981,6 +1124,7 @@
       } else if (sub.paymentMode === 'B2B_CREDIT') {
         (K.state.creditLedger || []).forEach((c) => { if (c.docNo === sub.subOrderNo) c.status = 'void'; });
       }
+      K.affiliate?.voidCommissionForSubOrder?.(sub.id, note || 'ORDER_CANCELLED');
     } else if (nextState === 'IN_TRANSIT') {
       // Fulfill stock reservations & deduct physical stock on dispatch handover
       const today = K.todayEatIso();
@@ -1026,6 +1170,7 @@
         }
         sub.escrowHeldEtb = 0;
       }
+      K.affiliate?.settleCommissionForSubOrder?.(sub.id);
     } else if (nextState === 'DISPUTED') {
       sub.disputeReason = String(note || K.L('የጥራት ወይም የብዛት ልዩነት', 'Quality or quantity discrepancy'));
     }
@@ -1467,7 +1612,7 @@
     getUomDef, getUomLabel, convertToBaseQty, estimateWeightKg,
     resolveTierPriceEtb, buildSafeListingView, getAllMarketplaceListings,
     sweepExpiredReservations, reserveStockAtomic, releaseReservation, getActiveReservations,
-    publishItemListing, openPublishModal, savePublishModal,
+    publishItemListing, openPublishModal, savePublishModal, onPubPhotoPick, setPubCoverPhoto, removePubPhoto, togglePubCommFields,
     openOrderConfigModal, confirmOrderHold, confirmOrderToCart,
     onOrderCfgChange(k, v) {
       if (!orderCfgDraft) return;

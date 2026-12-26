@@ -441,6 +441,7 @@
     if (!s) return '';
     if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(s)) return s;
     if (/^\.\/[A-Za-z0-9_\-./]+\.(png|jpe?g|webp|gif|svg)$/i.test(s) && !s.includes('..')) return s;
+    if (s.startsWith(`${CONFIG.SUPABASE_URL}/storage/v1/object/public/product-media/`) && !s.includes('..')) return s;
     return '';
   }
 

@@ -25,7 +25,8 @@
     sortBy: 'RELEVANCE', // 'RELEVANCE' | 'PRICE_ASC' | 'PRICE_DESC' | 'RATING'
     showFilterBar: false
   };
-  let pdpState = { open: false, listingId: null, qty: 1, uom: 'PCS' };
+  let pdpState = { open: false, listingId: null, qty: 1, uom: 'PCS', photoIdx: 0 };
+  let viewMode = 'grid'; // 'grid' (2-column Alibaba/Amazon default) | 'list'
   let expressDraft = null;
   let pageLimit = 48;
   let lastSig = '';
@@ -44,10 +45,12 @@
         --km-surface: var(--surface);
         --km-surface-muted: var(--surface-deep);
         --km-media-bg: #131926;
-        --km-media-stroke: rgba(148, 163, 184, 0.35);
-        --km-media-fill: rgba(148, 163, 184, 0.10);
-        --km-tag-bg: rgba(11, 15, 24, 0.80);
+        --km-media-stroke: rgba(148, 163, 184, 0.36);
+        --km-media-fill: rgba(148, 163, 184, 0.09);
+        --km-tag-bg: rgba(11, 15, 24, 0.82);
         --km-tag-text: #f1f5f9;
+        --km-comm-bg: rgba(16, 185, 129, 0.92);
+        --km-comm-fg: #022c22;
         --km-accent: #0d9488;
         --km-accent-hover: #0f766e;
         --km-accent-fg: #ffffff;
@@ -63,8 +66,10 @@
         --km-media-bg: #f3f5f8;
         --km-media-stroke: rgba(51, 65, 85, 0.32);
         --km-media-fill: rgba(15, 23, 42, 0.045);
-        --km-tag-bg: rgba(255, 255, 255, 0.92);
+        --km-tag-bg: rgba(255, 255, 255, 0.93);
         --km-tag-text: #0f172a;
+        --km-comm-bg: #059669;
+        --km-comm-fg: #ffffff;
         --km-accent: #0f766e;
         --km-accent-hover: #115e59;
         --km-accent-fg: #ffffff;
@@ -72,26 +77,31 @@
         --km-sheet-shadow: 0 -10px 32px rgba(15, 23, 42, 0.12);
       }
 
-      /* ===== 2-Row Marketplace Header (<= 18% viewport height, zero clutter) ===== */
+      /* ===== Zero-Bleed Sticky 2-Row Marketplace Header ===== */
       .km-shell {
-        display: flex; flex-direction: column; gap: 14px;
-        font-family: var(--km-font-sans); line-height: 1.48;
+        display: flex; flex-direction: column; gap: 0;
+        font-family: var(--km-font-sans); line-height: 1.45;
       }
       .km-header {
-        position: sticky; top: 0; z-index: 30;
+        position: sticky; top: 0; z-index: 40;
         background: var(--bg);
-        padding: 4px 0 0;
-        margin: -6px -2px 0;
+        padding: 4px 12px 0;
+        margin: 0;
+        border-bottom: 1px solid var(--km-border-subtle);
+      }
+      .km-content-wrap {
+        padding: 10px 12px 12px;
+        display: flex; flex-direction: column; gap: 10px;
       }
       .km-head-row1 {
-        display: flex; align-items: center; gap: 8px; height: 42px;
+        display: flex; align-items: center; gap: 7px; min-height: 44px;
       }
       .km-search-box {
-        flex: 1; min-width: 0; height: 40px;
-        display: flex; align-items: center; gap: 6px;
+        flex: 1; min-width: 0; height: 42px;
+        display: flex; align-items: center; gap: 5px;
         background: var(--km-surface);
         border: 1px solid var(--km-border-subtle);
-        border-radius: 12px; padding: 0 6px 0 11px;
+        border-radius: 12px; padding: 0 5px 0 11px;
         transition: border-color 0.15s ease;
       }
       .km-search-box:focus-within { border-color: var(--km-border-hover); }
@@ -103,11 +113,10 @@
       }
       .km-search-inp::placeholder { color: var(--muted); }
       .km-inline-btn {
-        position: relative; height: 30px; min-width: 30px; padding: 0 7px;
+        position: relative; height: 34px; min-width: 34px; padding: 0 7px;
         border: none; border-radius: 8px; background: transparent; color: var(--muted);
         display: inline-flex; align-items: center; justify-content: center; gap: 4px;
         cursor: pointer; font-size: 11px; font-weight: 600; flex-shrink: 0;
-        transition: background 0.14s ease, color 0.14s ease;
       }
       .km-inline-btn:hover { background: var(--km-surface-muted); color: var(--text); }
       .km-inline-btn.has-active { color: var(--km-accent); }
@@ -120,20 +129,20 @@
       .km-search-div { width: 1px; height: 18px; background: var(--km-border-subtle); flex-shrink: 0; }
 
       .km-cur-pill {
-        height: 40px; padding: 0 9px; border-radius: 12px;
+        height: 42px; padding: 0 8px; border-radius: 12px;
         background: var(--km-surface); border: 1px solid var(--km-border-subtle);
         color: var(--text); font-size: 11.5px; font-weight: 700;
         font-variant-numeric: tabular-nums; cursor: pointer; outline: none; flex-shrink: 0;
       }
       .km-cart-btn {
-        position: relative; width: 40px; height: 40px; border-radius: 12px;
+        position: relative; width: 44px; height: 44px; border-radius: 12px;
         background: var(--km-surface); border: 1px solid var(--km-border-subtle);
         color: var(--text); display: inline-flex; align-items: center; justify-content: center;
-        cursor: pointer; flex-shrink: 0; transition: border-color 0.15s ease;
+        cursor: pointer; flex-shrink: 0;
       }
       .km-cart-btn.on { border-color: var(--km-accent); color: var(--km-accent); }
       .km-cart-badge {
-        position: absolute; top: -4px; right: -4px; min-width: 17px; height: 17px;
+        position: absolute; top: -3px; right: -3px; min-width: 17px; height: 17px;
         padding: 0 4px; border-radius: 999px; background: var(--km-accent); color: var(--km-accent-fg);
         font-size: 10px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center;
         font-variant-numeric: tabular-nums; border: 2px solid var(--bg);
@@ -141,69 +150,89 @@
 
       /* Row 2: Clean Scrollable Underline Tabs + Role Separation Toggle */
       .km-head-row2 {
-        display: flex; align-items: center; justify-content: space-between; gap: 8px;
-        margin-top: 4px; border-bottom: 1px solid var(--km-border-subtle);
+        display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        margin-top: 2px;
       }
       .km-tabs {
-        display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none;
+        display: flex; align-items: center; gap: 0; overflow-x: auto; scrollbar-width: none;
         flex: 1; min-width: 0;
       }
       .km-tabs::-webkit-scrollbar { display: none; }
       .km-tab {
-        position: relative; height: 38px; padding: 0 10px;
+        position: relative; min-height: 40px; padding: 0 9px;
         background: transparent; border: none; color: var(--muted);
-        font-family: var(--km-font-sans); font-size: 13px; font-weight: 600;
+        font-family: var(--km-font-sans); font-size: 12.5px; font-weight: 600;
         line-height: 1.35; white-space: nowrap; cursor: pointer;
-        display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
-        transition: color 0.15s ease;
+        display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
       }
       .km-tab:hover { color: var(--text); }
       .km-tab.active { color: var(--text); font-weight: 700; }
       .km-tab.active::after {
-        content: ''; position: absolute; left: 8px; right: 8px; bottom: 0;
+        content: ''; position: absolute; left: 7px; right: 7px; bottom: 0;
         height: 2px; border-radius: 2px 2px 0 0; background: var(--km-accent);
       }
-      .km-tab-cnt {
-        font-size: 11px; font-weight: 700; color: var(--muted);
-        font-variant-numeric: tabular-nums;
-      }
+      .km-tab-cnt { font-size: 10.5px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
       .km-tab.active .km-tab-cnt { color: var(--km-accent); }
 
-      /* Role Separation: Restrained Seller Studio Toggle */
       .km-role-toggle {
-        height: 28px; padding: 0 10px; margin-bottom: 4px; border-radius: 999px;
+        min-height: 30px; padding: 0 9px; margin-bottom: 3px; border-radius: 999px;
         background: var(--km-surface); border: 1px solid var(--km-border-subtle);
-        color: var(--muted); font-family: var(--km-font-sans); font-size: 11.5px; font-weight: 600;
-        display: inline-flex; align-items: center; gap: 5px; cursor: pointer; flex-shrink: 0;
-        white-space: nowrap; transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+        color: var(--muted); font-family: var(--km-font-sans); font-size: 11px; font-weight: 700;
+        display: inline-flex; align-items: center; gap: 4px; cursor: pointer; flex-shrink: 0;
+        white-space: nowrap;
       }
-      .km-role-toggle:hover { border-color: var(--km-border-hover); color: var(--text); }
       .km-role-toggle.on {
         background: var(--km-accent); border-color: var(--km-accent); color: var(--km-accent-fg);
       }
 
-      /* ===== Visual-First Product Grid & Cards (Anti-Template, Zero Glow) ===== */
-      .km-grid {
-        display: grid; grid-template-columns: 1fr; gap: 14px;
+      /* Sub-utility strip: Results count + Grid/List Toggle */
+      .km-util-bar {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        min-height: 32px;
       }
-      @media (min-width: 560px) { .km-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-      @media (min-width: 980px) { .km-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+      .km-util-meta { font-size: 12px; color: var(--muted); font-weight: 600; }
+      .km-view-switch {
+        display: inline-flex; align-items: center; padding: 2px; border-radius: 9px;
+        background: var(--km-surface); border: 1px solid var(--km-border-subtle);
+      }
+      .km-view-btn {
+        width: 34px; height: 30px; border: none; border-radius: 7px;
+        background: transparent; color: var(--muted); cursor: pointer;
+        display: inline-flex; align-items: center; justify-content: center;
+      }
+      .km-view-btn.on { background: var(--km-surface-muted); color: var(--text); }
 
+      /* ===== High-Density 2-Column Product Grid (4-6 items per screen) ===== */
+      .km-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+      @media (min-width: 720px) { .km-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+      @media (min-width: 1040px) { .km-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+      .km-grid.is-list {
+        grid-template-columns: 1fr;
+        gap: 10px;
+      }
+
+      /* Compact 2-Column Card Anatomy (Zero Neon Glow, Clean Flat Elevation) */
       .km-card {
         background: var(--km-surface);
         border: 1px solid var(--km-border-subtle);
-        border-radius: 16px;
+        border-radius: 13px;
         overflow: hidden;
         display: flex; flex-direction: column;
-        transition: border-color 0.16s ease, transform 0.14s ease;
+        transition: border-color 0.14s ease, transform 0.12s ease;
       }
       .km-card:hover { border-color: var(--km-border-hover); }
-      .km-card:active { transform: scale(0.995); }
+      .km-card:active { transform: scale(0.992); }
 
+      .km-media-pad { padding: 6px 6px 0; }
       .km-media {
-        position: relative; width: 100%; aspect-ratio: 4 / 3;
-        background: var(--km-media-bg); overflow: hidden; cursor: pointer;
-        border-bottom: 1px solid var(--km-border-subtle);
+        position: relative; width: 100%; aspect-ratio: 1 / 1;
+        background: var(--km-media-bg);
+        border-radius: 10px; overflow: hidden; cursor: pointer;
         display: flex; align-items: center; justify-content: center;
       }
       .km-media img {
@@ -211,94 +240,116 @@
       }
       .km-illus {
         width: 100%; height: 100%; display: flex; flex-direction: column;
-        align-items: center; justify-content: center; gap: 8px; padding: 20px;
+        align-items: center; justify-content: center; gap: 4px; padding: 12px;
       }
-      .km-illus svg { width: 72px; height: 72px; opacity: 0.92; }
+      .km-illus svg { width: 46px; height: 46px; opacity: 0.9; }
       .km-illus-lbl {
-        font-size: 11px; font-weight: 600; color: var(--muted);
+        font-size: 9.5px; font-weight: 600; color: var(--muted);
         letter-spacing: 0.02em; text-transform: uppercase;
+        max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       }
 
+      /* Top-Left Micro Stock Badge & Top-Right Commission Badge */
       .km-status-tag {
-        position: absolute; top: 10px; left: 10px;
-        display: inline-flex; align-items: center; gap: 6px;
-        padding: 4px 9px; border-radius: 999px;
+        position: absolute; top: 6px; left: 6px;
+        display: inline-flex; align-items: center; gap: 4px;
+        padding: 2.5px 6.5px; border-radius: 999px;
         background: var(--km-tag-bg); color: var(--km-tag-text);
         border: 1px solid var(--km-border-subtle);
-        backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-        font-size: 11px; font-weight: 600; line-height: 1.25;
+        backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+        font-size: 10px; font-weight: 700; line-height: 1.25;
+        max-width: calc(100% - 12px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       }
-      .km-dot { width: 6px; height: 6px; border-radius: 999px; flex-shrink: 0; }
+      .km-comm-tag {
+        position: absolute; top: 6px; right: 6px;
+        display: inline-flex; align-items: center; gap: 3px;
+        padding: 2.5px 6.5px; border-radius: 999px;
+        background: var(--km-comm-bg); color: var(--km-comm-fg);
+        font-size: 9.5px; font-weight: 800; line-height: 1.25;
+        font-variant-numeric: tabular-nums;
+      }
+      .km-photo-cnt {
+        position: absolute; right: 6px; bottom: 6px;
+        padding: 2px 6px; border-radius: 6px;
+        background: rgba(11, 15, 24, 0.72); color: #f8fafc;
+        font-size: 9.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+      }
+      .km-dot { width: 5.5px; height: 5.5px; border-radius: 999px; flex-shrink: 0; }
       .km-dot.emerald { background: var(--emerald); }
       .km-dot.amber { background: var(--amber); }
       .km-dot.primary { background: var(--primary); }
 
+      /* Compact Card Body */
       .km-body {
-        padding: 16px; display: flex; flex-direction: column; gap: 8px;
-        flex: 1; cursor: pointer;
+        padding: 8px 9px 9px; display: flex; flex-direction: column; gap: 4px;
+        flex: 1; cursor: pointer; min-width: 0;
       }
-      /* 1. Product Title */
       .km-title {
-        margin: 0; font-size: 15px; font-weight: 700; color: var(--text);
-        line-height: 1.44;
+        margin: 0; font-size: 13px; font-weight: 700; color: var(--text);
+        line-height: 1.42; min-height: 2.84em;
         display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
       }
-      /* 2. Verified Supplier + On-Time % (Muted 12px inline, no heavy pill) */
-      .km-supplier-line {
-        display: flex; align-items: center; flex-wrap: wrap; gap: 5px;
-        font-size: 12px; color: var(--muted); line-height: 1.4;
-      }
-      .km-verified-ico { color: var(--km-accent); display: inline-flex; align-items: center; }
-      .km-stars { color: var(--amber); font-weight: 700; font-variant-numeric: tabular-nums; }
-
-      /* 3. Bold Primary Price + Subtle Inline Bulk Tier */
-      .km-price-row {
-        display: flex; align-items: baseline; justify-content: space-between;
-        flex-wrap: wrap; gap: 6px; margin-top: 2px;
-      }
+      .km-price-block { display: flex; flex-direction: column; gap: 1px; margin-top: 1px; }
       .km-price-main {
-        font-size: 17px; font-weight: 800; color: var(--text);
-        font-variant-numeric: tabular-nums; letter-spacing: -0.01em; line-height: 1.3;
+        font-size: 14.5px; font-weight: 800; color: var(--text);
+        font-variant-numeric: tabular-nums; letter-spacing: -0.01em; line-height: 1.28;
       }
-      .km-price-unit { font-size: 12px; font-weight: 500; color: var(--muted); }
+      .km-price-unit { font-size: 11px; font-weight: 500; color: var(--muted); }
       .km-bulk-inline {
-        font-size: 12px; font-weight: 600; color: var(--km-bulk-ink);
-        font-variant-numeric: tabular-nums; line-height: 1.35;
+        font-size: 11px; font-weight: 600; color: var(--km-bulk-ink);
+        font-variant-numeric: tabular-nums; line-height: 1.3;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       }
 
-      /* 4. Subtle Escrow Shield Line */
+      /* Subtle Trust Line + Quick-Add (+) & Quick-Share/Earn icons */
+      .km-foot-compact {
+        display: flex; align-items: center; justify-content: space-between; gap: 4px;
+        margin-top: auto; padding-top: 5px;
+        border-top: 1px solid var(--km-border-subtle);
+      }
       .km-escrow-line {
-        display: flex; align-items: center; justify-content: space-between; gap: 8px;
-        font-size: 11.5px; color: var(--muted); line-height: 1.35; margin-top: auto; padding-top: 2px;
+        min-width: 0; flex: 1; display: flex; align-items: center; gap: 3px;
+        font-size: 10.5px; color: var(--muted); line-height: 1.3;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       }
-      .km-escrow-left { display: inline-flex; align-items: center; gap: 5px; }
-      .km-escrow-left svg { color: var(--km-accent); width: 13px; height: 13px; flex-shrink: 0; }
+      .km-escrow-line .km-chk { color: var(--km-accent); font-weight: 800; flex-shrink: 0; }
+      .km-quick-acts { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+      .km-q-btn {
+        width: 34px; height: 34px; border-radius: 9px;
+        background: var(--km-surface-muted); color: var(--text);
+        border: 1px solid var(--km-border-subtle);
+        display: inline-flex; align-items: center; justify-content: center;
+        cursor: pointer; padding: 0;
+      }
+      .km-q-btn.add {
+        background: var(--km-accent); border-color: var(--km-accent); color: var(--km-accent-fg);
+      }
+      .km-q-btn.earn { color: var(--km-bulk-ink); }
 
-      /* Clean 2-Action Footer (No 3-button clutter, ZERO neon glow) */
-      .km-actions {
-        display: flex; align-items: center; gap: 8px;
-        padding: 0 16px 16px;
-      }
+      /* List View Card Variant */
+      .km-grid.is-list .km-card { flex-direction: row; align-items: stretch; }
+      .km-grid.is-list .km-media-pad { padding: 8px 0 8px 8px; width: 118px; flex-shrink: 0; }
+      .km-grid.is-list .km-body { padding: 10px 12px; }
+      .km-grid.is-list .km-title { min-height: auto; font-size: 14px; }
+
+      /* Primary & Ghost Buttons (Used in Sheets, PDP, Seller & Broker Hub) */
       .km-btn-primary {
-        flex: 1; min-height: 42px; padding: 0 16px; border-radius: 10px;
+        flex: 1; min-height: 44px; padding: 0 16px; border-radius: 10px;
         background: var(--km-accent); color: var(--km-accent-fg);
         border: 1px solid var(--km-accent);
         font-family: var(--km-font-sans); font-size: 13.5px; font-weight: 700;
         cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-        transition: background 0.14s ease;
       }
       .km-btn-primary:hover { background: var(--km-accent-hover); }
       .km-btn-ghost {
-        min-height: 42px; padding: 0 14px; border-radius: 10px;
+        min-height: 44px; padding: 0 14px; border-radius: 10px;
         background: transparent; color: var(--text);
         border: 1px solid var(--km-border-subtle);
         font-family: var(--km-font-sans); font-size: 13px; font-weight: 600;
         cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-        transition: border-color 0.14s ease, background 0.14s ease;
       }
-      .km-btn-ghost:hover { border-color: var(--km-border-hover); background: var(--km-surface-muted); }
 
-      /* ===== Slide-Up Filter Bottom Sheet (Airbnb / Apple Store Style) ===== */
+      /* ===== Slide-Up Filter Bottom Sheet ===== */
       .km-sheet-bg {
         position: fixed; inset: 0; z-index: 750;
         background: rgba(4, 7, 14, 0.56);
@@ -328,40 +379,60 @@
         flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
         padding: 16px; display: flex; flex-direction: column; gap: 18px;
       }
-      .km-f-sec-lbl {
-        display: block; font-size: 12px; font-weight: 700; color: var(--muted);
-        margin-bottom: 8px; letter-spacing: 0.01em;
-      }
+      .km-f-sec-lbl { display: block; font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 8px; }
       .km-f-chips { display: flex; flex-wrap: wrap; gap: 7px; }
       .km-f-pill {
-        min-height: 34px; padding: 6px 12px; border-radius: 999px;
+        min-height: 36px; padding: 6px 12px; border-radius: 999px;
         background: var(--km-surface-muted); color: var(--text);
         border: 1px solid var(--km-border-subtle);
-        font-family: var(--km-font-sans); font-size: 12.5px; font-weight: 600;
-        cursor: pointer; transition: border-color 0.14s ease, background 0.14s ease;
+        font-family: var(--km-font-sans); font-size: 12.5px; font-weight: 600; cursor: pointer;
       }
-      .km-f-pill.on {
-        background: var(--km-accent); border-color: var(--km-accent); color: var(--km-accent-fg);
-      }
+      .km-f-pill.on { background: var(--km-accent); border-color: var(--km-accent); color: var(--km-accent-fg); }
       .km-sheet-foot {
         display: flex; align-items: center; gap: 10px;
         padding: 12px 16px max(14px, env(safe-area-inset-bottom));
         border-top: 1px solid var(--km-border-subtle); background: var(--km-surface); flex-shrink: 0;
       }
 
-      /* ===== Seller Studio View (Role Separation) ===== */
-      .km-seller-bar {
-        display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      /* ===== Seller Studio & Broker / Earn Hub ===== */
+      .km-seller-bar, .km-earn-hero {
+        display: flex; flex-direction: column; gap: 12px;
         padding: 14px 16px; border-radius: 16px;
         background: var(--km-surface); border: 1px solid var(--km-border-subtle);
       }
+      .km-earn-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+      .km-earn-kpi {
+        background: var(--km-surface-muted); border: 1px solid var(--km-border-subtle);
+        border-radius: 12px; padding: 10px 8px; display: flex; flex-direction: column; gap: 2px;
+      }
+      .km-earn-kpi-l { font-size: 10.5px; color: var(--muted); font-weight: 600; }
+      .km-earn-kpi-v { font-size: 14.5px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
       .km-seller-row {
-        display: flex; align-items: center; justify-content: space-between; gap: 12px;
-        padding: 14px 16px; border-radius: 14px;
+        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        padding: 12px 14px; border-radius: 13px;
         background: var(--km-surface); border: 1px solid var(--km-border-subtle);
       }
 
-      /* ===== Full Mobile Product Detail Sheet (PDP) with Sticky Buy/RFQ Bar ===== */
+      /* ===== Full Mobile Product Detail Sheet (PDP) with Photo Carousel ===== */
+      .km-carousel-main {
+        position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: 250px;
+        border-radius: 14px; overflow: hidden; background: var(--km-media-bg);
+        border: 1px solid var(--km-border-subtle);
+        display: flex; align-items: center; justify-content: center;
+      }
+      .km-carousel-main img { width: 100%; height: 100%; object-fit: cover; display: block; }
+      .km-carousel-thumbs { display: flex; gap: 7px; overflow-x: auto; padding: 2px 0; scrollbar-width: none; }
+      .km-carousel-thumb {
+        width: 52px; height: 52px; border-radius: 9px; overflow: hidden; flex-shrink: 0;
+        border: 2px solid transparent; padding: 0; background: var(--km-media-bg); cursor: pointer;
+      }
+      .km-carousel-thumb.on { border-color: var(--km-accent); }
+      .km-carousel-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+      .km-share-banner {
+        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        padding: 11px 13px; border-radius: 13px;
+        background: var(--km-surface); border: 1px solid var(--km-border-subtle);
+      }
       .km-trust-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--muted); font-weight: 600; }
       .km-verified { color: var(--km-accent); display: inline-flex; align-items: center; gap: 4px; font-weight: 700; }
       .km-tier-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
@@ -820,7 +891,7 @@
     ensurePdpCss();
     const item = enrichListings('all').find((x) => K.sameId(x.id, listingId));
     if (!item) return;
-    pdpState = { open: true, listingId: item.id, qty: Math.max(1, item.moq || 1), uom: item.baseUom || 'PCS' };
+    pdpState = { open: true, listingId: item.id, qty: Math.max(1, item.moq || 1), uom: item.baseUom || 'PCS', photoIdx: 0 };
     renderPdpSheet();
     K.ui?.ensureBackGuard?.();
   }
@@ -843,7 +914,9 @@
     const estTotal = K.round2(baseQty * activePrice);
     const estFrt = estimateOrderFreight([{ itemId: item.itemId, qty: baseQty }], 15);
     const fmt = K.commerce.fmtCurrency;
-    const img = K.getSafeImgSrc(K.getAttachment(item.photoRef));
+    const gallery = K.media?.getListingGallery?.(item) || [];
+    const activePhoto = gallery[Math.min(pdpState.photoIdx || 0, Math.max(0, gallery.length - 1))]?.src || K.getSafeImgSrc(K.getAttachment(item.photoRef));
+    const commBadge = K.affiliate?.formatCommissionBadge?.(item, fmt) || '';
     const revs = getListingReviews(item.id);
 
     // Build 3 clean Alibaba Tiered Brackets (e.g. 1-9, 10-49, 50+)
@@ -866,7 +939,24 @@
         </div>
 
         <div class="km-pdp-body">
-          ${img ? `<img src="${K.esc(img)}" style="width:100%;max-height:200px;object-fit:cover;border-radius:16px;">` : ''}
+          <div class="km-carousel-main">
+            ${activePhoto
+              ? `<img src="${K.esc(activePhoto)}" alt="${K.esc(item.title)}">`
+              : buildCategoryPlaceholderSvg(item.category, item.title)}
+            ${commBadge ? `<span class="km-comm-tag">${K.esc(commBadge)}</span>` : ''}
+          </div>
+          ${gallery.length > 1 ? `
+            <div class="km-carousel-thumbs">
+              ${gallery.map((g, i) => `<button type="button" class="km-carousel-thumb ${(pdpState.photoIdx || 0) === i ? 'on' : ''}" onclick="KoraCommercePdp.setPdpPhoto(${i})"><img src="${K.esc(g.src)}" alt=""></button>`).join('')}
+            </div>` : ''}
+
+          <div class="km-share-banner">
+            <div style="min-width:0;flex:1;">
+              <b style="font-size:13px;display:block;">${K.esc(commBadge ? K.L('ሼር አድርግና ኮሚሽን አግኝ', 'Share & Earn Commission') : K.L('ምርቱን አጋራ', 'Share Product'))}</b>
+              <span class="muted-sm">${K.esc(commBadge ? `${commBadge} · ${K.L('ገዢው ሲረከብ ቀጥታ ወደ ዋሌትዎ ይገባል', 'Paid to wallet on e-POD delivery')}` : K.L('ሊንኩን በTelegram ወይም WhatsApp ይላኩ', 'Share via Telegram, WhatsApp or Copy'))}</span>
+            </div>
+            <button type="button" class="btn soft-teal sm" style="min-height:40px;flex-shrink:0;" onclick="KoraAffiliate.openShareKit('${K.escJs(item.id)}')">${K.ico('share', 'ic-xs')}<span>${K.esc(K.L('አጋራ', 'Share'))}</span></button>
+          </div>
 
           <div class="card">
             <div class="card-row">
@@ -1152,7 +1242,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 9. World-Class 2-Row Marketplace Shell, Product Cards & Seller Studio
+  // 9. High-Density 2-Column Product Grid, Earn / Broker Hub & Seller Studio
   // ---------------------------------------------------------------------------
   function buildProductCardsHtml(list, fmt) {
     if (!list.length) {
@@ -1166,51 +1256,51 @@
     }
 
     const cards = list.slice(0, pageLimit).map((a) => {
-      const img = K.getSafeImgSrc(K.getAttachment(a.photoRef));
+      const gallery = K.media?.getListingGallery?.(a) || [];
+      const img = gallery[0]?.src || K.getSafeImgSrc(K.getAttachment(a.photoRef));
       const tier1 = a.tiers?.[0];
       const statusText = a.stockStatus.code === 'IN_STOCK'
         ? K.L('በመጋዘን አለ', 'In Stock')
         : (a.stockStatus.code === 'LOW_STOCK'
           ? K.L(`አነስተኛ (${K.fmtNum(a.stockStatus.qty)})`, `Low (${K.fmtNum(a.stockStatus.qty)})`)
           : K.L(`በትዕዛዝ (${Number(a.leadTimeHrs ?? 24)}ሰ)`, `Lead ${Number(a.leadTimeHrs ?? 24)}h`));
+      const commBadge = K.affiliate?.formatCommissionBadge?.(a, fmt) || '';
       const safeId = K.escJs(a.id);
 
       return `
         <article class="km-card">
-          <div class="km-media" role="button" tabindex="0" aria-label="${K.esc(a.title)}" onclick="KoraCommercePdp.openPdpSheet('${safeId}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();KoraCommercePdp.openPdpSheet('${safeId}');}">
-            ${img
-              ? `<img src="${K.esc(img)}" alt="${K.esc(a.title)}" loading="lazy" decoding="async">`
-              : buildCategoryPlaceholderSvg(a.category, a.title)}
-            <span class="km-status-tag"><span class="km-dot ${a.stockStatus.cls}"></span><span>${K.esc(statusText)}</span></span>
+          <div class="km-media-pad">
+            <div class="km-media" role="button" tabindex="0" aria-label="${K.esc(a.title)}" onclick="KoraCommercePdp.openPdpSheet('${safeId}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();KoraCommercePdp.openPdpSheet('${safeId}');}">
+              ${img
+                ? `<img src="${K.esc(img)}" alt="${K.esc(a.title)}" loading="lazy" decoding="async">`
+                : buildCategoryPlaceholderSvg(a.category, a.title)}
+              <span class="km-status-tag"><span class="km-dot ${a.stockStatus.cls}"></span><span>${K.esc(statusText)}</span></span>
+              ${commBadge ? `<span class="km-comm-tag">${K.esc(commBadge)}</span>` : ''}
+              ${gallery.length > 1 ? `<span class="km-photo-cnt">1/${gallery.length}</span>` : ''}
+            </div>
           </div>
 
           <div class="km-body" onclick="KoraCommercePdp.openPdpSheet('${safeId}')">
             <h3 class="km-title">${K.esc(a.title)}</h3>
-            <div class="km-supplier-line">
-              <span class="km-verified-ico" aria-hidden="true">${K.ico('check', 'ic-xs')}</span>
-              <span>${K.esc(a.trust.sellerName)}</span>
-              <span>·</span>
-              <span>${a.trust.onTimeRate}% ${K.esc(K.L('በሰዓቱ', 'On-Time'))}</span>
-              ${a.reviews.count > 0 ? `<span>·</span><span class="km-stars">★ ${a.reviews.avg}</span>` : ''}
-            </div>
 
-            <div class="km-price-row">
+            <div class="km-price-block">
               <div>
                 <span class="km-price-main">${K.esc(fmt(a.basePrice))}</span>
-                <span class="km-price-unit"> / ${K.esc(a.unitLabel)}</span>
+                <span class="km-price-unit">/${K.esc(a.unitLabel)}</span>
               </div>
               ${tier1 ? `<span class="km-bulk-inline">${K.fmtNum(tier1.minQty)}+ · ${K.esc(fmt(tier1.unitPrice))}</span>` : ''}
             </div>
 
-            <div class="km-escrow-line">
-              <span class="km-escrow-left">${K.ico('shield', 'ic-xs')}<span>${K.esc(K.L('በEscrow የተጠበቀ', 'Escrow Protected'))}</span></span>
-              <span>${K.esc(a.locations[0] || '')}</span>
+            <div class="km-foot-compact" onclick="event.stopPropagation()">
+              <span class="km-escrow-line" onclick="KoraCommercePdp.openPdpSheet('${safeId}')">
+                <span class="km-chk">✓</span>
+                <span>${K.esc(a.trust.sellerName)} · Escrow</span>
+              </span>
+              <div class="km-quick-acts">
+                <button type="button" class="km-q-btn ${commBadge ? 'earn' : ''}" title="${K.esc(K.L('ሼር አድርግና አትርፍ', 'Share & Earn'))}" aria-label="${K.esc(K.L('አጋራ', 'Share'))}" onclick="KoraAffiliate.openShareKit('${safeId}')">${K.ico('share', 'ic-xs')}</button>
+                <button type="button" class="km-q-btn add" title="${K.esc(K.L('ወደ ቅርጫት ጨምር', 'Quick Add'))}" aria-label="${K.esc(K.L('ጨምር', 'Quick Add'))}" onclick="KoraCommercePdp.quickAddToCart('${safeId}')">${K.ico('plus', 'ic-xs')}</button>
+              </div>
             </div>
-          </div>
-
-          <div class="km-actions">
-            <button type="button" class="km-btn-primary" onclick="KoraCommercePdp.openExpressCheckout('${safeId}')">${K.esc(K.L('ግዛ', 'Buy'))}</button>
-            <button type="button" class="km-btn-ghost" onclick="KoraCommerce.openRfqModal('${safeId}')">RFQ</button>
           </div>
         </article>`;
     }).join('');
@@ -1220,6 +1310,115 @@
       : '';
 
     return cards + loadMoreBtn;
+  }
+
+  function renderEarnHubBody(container) {
+    const snap = K.affiliate?.getWalletSnapshot?.() || {
+      profile: { brokerCode: 'BRK-NEW', pendingEtb: 0, availableEtb: 0, lifetimeEtb: 0, payoutMethod: 'TELEBIRR', payoutAccount: '' },
+      links: [], commissions: []
+    };
+    const p = snap.profile;
+    const fmt = K.commerce.fmtCurrency;
+    const priv = K.state.privacyBlur ? ' priv-blur' : '';
+    const activeRef = K.affiliate?.getActiveReferral?.();
+    const earnable = enrichListings('all').filter((x) => x.allowBrokers && Number(x.commissionValue || 0) > 0);
+    const sampleListings = earnable.length ? earnable : enrichListings('all').slice(0, 6);
+
+    container.innerHTML = `
+      <section class="km-earn-hero">
+        <div class="card-row">
+          <div>
+            <b style="font-size:15px;display:block;">${K.esc(K.L('የኮሚሽን እና ገቢ ማዕከል', 'Broker & Commission Hub'))}</b>
+            <span class="muted-sm mono">${K.esc(K.L('መለያ ኮድ', 'Code'))}: <b>${K.esc(p.brokerCode)}</b></span>
+          </div>
+          <button type="button" class="km-btn-primary" style="flex:0 0 auto;min-height:40px;padding:0 14px;" onclick="KoraCommercePdp.openBrokerWithdrawModal()">${K.esc(K.L('ገንዘብ አውጣ', 'Withdraw'))}</button>
+        </div>
+
+        <div class="km-earn-kpis">
+          <div class="km-earn-kpi">
+            <span class="km-earn-kpi-l">${K.esc(K.L('በመጠባበቅ ላይ', 'Pending'))}</span>
+            <span class="km-earn-kpi-v${priv}" style="color:var(--amber-ink);">${K.esc(fmt(p.pendingEtb))}</span>
+          </div>
+          <div class="km-earn-kpi">
+            <span class="km-earn-kpi-l">${K.esc(K.L('ለማውጣት ዝግጁ', 'Available'))}</span>
+            <span class="km-earn-kpi-v${priv}" style="color:var(--emerald-ink);">${K.esc(fmt(p.availableEtb))}</span>
+          </div>
+          <div class="km-earn-kpi">
+            <span class="km-earn-kpi-l">${K.esc(K.L('ጠቅላላ ገቢ', 'Total Earned'))}</span>
+            <span class="km-earn-kpi-v${priv}">${K.esc(fmt(p.lifetimeEtb))}</span>
+          </div>
+        </div>
+
+        ${activeRef ? `<div class="muted-sm" style="padding:7px 10px;border-radius:9px;background:var(--km-surface-muted);">🔗 ${K.esc(K.L('ንቁ Referral ኮድ', 'Active Referral'))}: <b class="mono">${K.esc(activeRef.refCode)}</b></div>` : ''}
+      </section>
+
+      <div class="card-row" style="margin-top:4px;">
+        <b style="font-size:13.5px;">${K.esc(earnable.length ? K.L('ኮሚሽን የሚያስገኙ ምርቶች (1-Tap Share)', 'Share & Earn Products') : K.L('ለማጋራት ዝግጁ ምርቶች', 'Products Ready to Share'))}</b>
+        <span class="muted-sm">${earnable.length} ${K.esc(K.L('ኮሚሽን ያላቸው', 'with commission'))}</span>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        ${sampleListings.slice(0, 12).map((a) => {
+          const badge = K.affiliate?.formatCommissionBadge?.(a, fmt);
+          return `
+            <div class="km-seller-row">
+              <div style="min-width:0;flex:1;cursor:pointer;" onclick="KoraCommercePdp.openPdpSheet('${K.escJs(a.id)}')">
+                <b style="font-size:13.5px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${K.esc(a.title)}</b>
+                <div class="muted-sm" style="margin-top:2px;">
+                  <span class="mono" style="color:var(--text);font-weight:700;">${K.esc(fmt(a.basePrice))}</span> / ${K.esc(a.unitLabel)}
+                  ${badge ? ` · <b style="color:var(--emerald-ink);">${K.esc(badge)}</b>` : ''}
+                </div>
+              </div>
+              <button type="button" class="km-btn-primary" style="flex:0 0 auto;min-height:40px;padding:0 12px;font-size:12px;" onclick="KoraAffiliate.openShareKit('${K.escJs(a.id)}')">${K.ico('share', 'ic-xs')}<span>${K.esc(K.L('አጋራና አትርፍ', 'Share'))}</span></button>
+            </div>`;
+        }).join('')}
+      </div>
+
+      ${snap.commissions.length ? `
+        <div class="card-row" style="margin-top:6px;">
+          <b style="font-size:13.5px;">${K.esc(K.L('የኮሚሽን ታሪክ (Ledger)', 'Commission Ledger'))}</b>
+          <span class="muted-sm">${snap.commissions.length}</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          ${snap.commissions.slice(0, 20).map((r) => {
+            const cls = r.status === 'AVAILABLE' || r.status === 'PAID' ? 'emerald' : (r.status === 'VOIDED' ? 'rose' : 'amber');
+            return `
+              <div class="km-seller-row">
+                <div>
+                  <b class="mono" style="font-size:12.5px;">${K.esc(r.subOrderNo || r.refCode)}</b>
+                  <div class="muted-sm">${K.esc(r.refCode)} · ${K.esc(r.status)}</div>
+                </div>
+                <span class="pill ${cls} mono${priv}">${K.esc(fmt(r.commissionEtb || (r.commissionMinor / 100)))}</span>
+              </div>`;
+          }).join('')}
+        </div>` : ''}`;
+  }
+
+  function openBrokerWithdrawModal() {
+    const snap = K.affiliate?.getWalletSnapshot?.();
+    const avail = Number(snap?.profile?.availableEtb || 0);
+    K.ui?.openModal(K.L('የኮሚሽን ገንዘብ ማውጫ', 'Withdraw Commission'), `
+      <div class="sub-card">
+        <div class="card-row"><span class="muted-sm">${K.esc(K.L('ለማውጣት ዝግጁ ቀሪ', 'Available Balance'))}</span><b class="mono" style="color:var(--emerald-ink);">${K.esc(K.commerce.fmtCurrency(avail))}</b></div>
+        <label class="lbl">${K.esc(K.L('የሚወጣ መጠን (ETB)', 'Amount (ETB)'))}</label>
+        <input id="bwAmt" type="number" min="1" max="${avail}" step="any" class="inp sm mono" value="${avail > 0 ? avail : ''}">
+        <div class="grid-2">
+          <div>
+            <label class="lbl">${K.esc(K.L('መቀበያ ዘዴ', 'Method'))}</label>
+            <select id="bwGw" class="sel sm">
+              <option value="TELEBIRR">Telebirr</option>
+              <option value="CBE_BANK">CBE Bank</option>
+              <option value="CHAPA_TRANSFER">Chapa</option>
+            </select>
+          </div>
+          <div>
+            <label class="lbl">${K.esc(K.L('ስልክ / አካውንት', 'Phone / Account'))}</label>
+            <input id="bwAcc" class="inp sm mono" value="${K.esc(snap?.profile?.payoutAccount || '')}" placeholder="09...">
+          </div>
+        </div>
+      </div>`, `
+      <button type="button" class="btn muted" onclick="Kora.ui.closeModal()">${K.esc(K.t('cancel'))}</button>
+      <button type="button" class="btn teal" onclick="KoraCommercePdp.confirmBrokerWithdraw(this)">${K.esc(K.t('confirm'))}</button>`);
   }
 
   function renderSellerStudioBody(container) {
@@ -1235,35 +1434,41 @@
 
     container.innerHTML = `
       <div class="km-seller-bar">
-        <div>
-          <b style="font-size:15px;display:block;">${K.esc(K.L('የሻጭ ማዕከል (Sell & Manage)', 'Seller Studio'))}</b>
-          <span class="muted-sm">${K.esc(K.L(`${published.length} የታተሙ ምርቶች · ${holdsCnt} የተያዙ ክምችቶች`, `${published.length} published · ${holdsCnt} active holds`))}</span>
+        <div class="card-row">
+          <div>
+            <b style="font-size:15px;display:block;">${K.esc(K.L('የሻጭ ማዕከል (Sell & Manage)', 'Seller Studio'))}</b>
+            <span class="muted-sm">${K.esc(K.L(`${published.length} የታተሙ ምርቶች · ${holdsCnt} የተያዙ ክምችቶች`, `${published.length} published · ${holdsCnt} active holds`))}</span>
+          </div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-          <button type="button" class="km-btn-primary" style="min-height:38px;padding:0 14px;" onclick="KoraCommerce.openPublishModal()">${K.ico('plus', 'ic-xs')}<span>${K.esc(K.L('ወደ ገበያ አሳትም', 'Publish'))}</span></button>
-          <button type="button" class="km-btn-ghost" style="min-height:38px;padding:0 12px;" onclick="KoraAdmin.openAdModal()">${K.ico('sparkles', 'ic-xs')}<span>${K.esc(K.L('ማስታወቂያ', 'Post Ad'))}</span></button>
-          ${holdsCnt ? `<button type="button" class="km-btn-ghost" style="min-height:38px;padding:0 12px;" onclick="KoraCommerce.openHoldsModal()">${K.ico('lock', 'ic-xs')}<span>${holdsCnt}</span></button>` : ''}
-          ${(K.isOwner() || K.hasPerm('banks')) ? `<button type="button" class="km-btn-ghost" style="min-height:38px;padding:0 10px;" onclick="KoraCommerce.openFxModal()" title="FX Rates" aria-label="FX Rates">${K.ico('globe', 'ic-xs')}<span>FX</span></button>` : ''}
+          <button type="button" class="km-btn-primary" style="flex:0 0 auto;min-height:42px;padding:0 14px;" onclick="KoraCommerce.openPublishModal()">${K.ico('camera', 'ic-xs')}<span>${K.esc(K.L('ምርት / ፎቶ አሳትም', 'Publish & Photos'))}</span></button>
+          <button type="button" class="km-btn-ghost" style="min-height:42px;padding:0 12px;" onclick="KoraAdmin.openAdModal()">${K.ico('sparkles', 'ic-xs')}<span>${K.esc(K.L('ማስታወቂያ', 'Post Ad'))}</span></button>
+          ${holdsCnt ? `<button type="button" class="km-btn-ghost" style="min-height:42px;padding:0 12px;" onclick="KoraCommerce.openHoldsModal()">${K.ico('lock', 'ic-xs')}<span>${holdsCnt}</span></button>` : ''}
+          ${(K.isOwner() || K.hasPerm('banks')) ? `<button type="button" class="km-btn-ghost" style="min-height:42px;padding:0 10px;" onclick="KoraCommerce.openFxModal()" title="FX Rates" aria-label="FX Rates">${K.ico('globe', 'ic-xs')}<span>FX</span></button>` : ''}
         </div>
       </div>
 
-      <div style="display:flex;flex-direction:column;gap:10px;margin-top:12px;">
-        ${(published.length ? published : allListings.slice(0, 12)).map((a) => `
-          <div class="km-seller-row">
-            <div style="min-width:0;flex:1;cursor:pointer;" onclick="KoraCommercePdp.openPdpSheet('${K.escJs(a.id)}')">
-              <b style="font-size:14px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${K.esc(a.title)}</b>
-              <div class="muted-sm" style="margin-top:2px;">
-                <span class="mono" style="color:var(--text);font-weight:700;">${K.esc(fmt(a.basePrice))}</span> / ${K.esc(a.unitLabel)}
-                · ${K.esc(a.stockStatus.label)}
-                ${a.isPublished ? ` · ${K.esc(a.visibility === 'PRIVATE_B2B' ? 'B2B' : 'Public')}` : ''}
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        ${(published.length ? published : allListings.slice(0, 12)).map((a) => {
+          const commTag = K.affiliate?.formatCommissionBadge?.(a, fmt);
+          const photoCnt = (K.media?.getListingGallery?.(a) || []).length;
+          return `
+            <div class="km-seller-row">
+              <div style="min-width:0;flex:1;cursor:pointer;" onclick="KoraCommercePdp.openPdpSheet('${K.escJs(a.id)}')">
+                <b style="font-size:13.5px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${K.esc(a.title)}</b>
+                <div class="muted-sm" style="margin-top:2px;">
+                  <span class="mono" style="color:var(--text);font-weight:700;">${K.esc(fmt(a.basePrice))}</span> / ${K.esc(a.unitLabel)}
+                  · 📷 ${photoCnt}/5
+                  ${commTag ? ` · <span style="color:var(--emerald-ink);font-weight:700;">${K.esc(commTag)}</span>` : ''}
+                </div>
               </div>
-            </div>
-            <div style="display:flex;gap:6px;flex-shrink:0;">
-              ${a.itemId ? `<button type="button" class="km-btn-ghost" style="min-height:34px;padding:0 10px;font-size:12px;" onclick="KoraCommerce.openPublishModal('${K.escJs(a.itemId)}')">${K.ico('edit', 'ic-xs')}</button>` : ''}
-              <button type="button" class="km-btn-ghost" style="min-height:34px;padding:0 10px;font-size:12px;" onclick="KoraAdmin.shareAdOrder('${K.escJs(a.id)}')" aria-label="Share">${K.ico('share', 'ic-xs')}</button>
-              ${a.isCustomAd && K.isOwner() ? `<button type="button" class="km-btn-ghost" style="min-height:34px;padding:0 10px;color:var(--rose);" onclick="KoraAdmin.delAd('${K.escJs(a.id)}')" aria-label="Delete">${K.ico('trash', 'ic-xs')}</button>` : ''}
-            </div>
-          </div>`).join('') || `<div class="muted-sm" style="text-align:center;padding:24px;">${K.esc(K.L('ምርት ለማሳተም «ወደ ገበያ አሳትም» ይንኩ', 'Tap Publish to list items in your store'))}</div>`}
+              <div style="display:flex;gap:6px;flex-shrink:0;">
+                ${a.itemId ? `<button type="button" class="km-btn-ghost" style="min-height:38px;padding:0 10px;font-size:12px;" onclick="KoraCommerce.openPublishModal('${K.escJs(a.itemId)}')" aria-label="Edit">${K.ico('edit', 'ic-xs')}</button>` : ''}
+                <button type="button" class="km-btn-ghost" style="min-height:38px;padding:0 10px;font-size:12px;" onclick="KoraAffiliate.openShareKit('${K.escJs(a.id)}')" aria-label="Share">${K.ico('share', 'ic-xs')}</button>
+                ${a.isCustomAd && K.isOwner() ? `<button type="button" class="km-btn-ghost" style="min-height:38px;padding:0 10px;color:var(--rose);" onclick="KoraAdmin.delAd('${K.escJs(a.id)}')" aria-label="Delete">${K.ico('trash', 'ic-xs')}</button>` : ''}
+              </div>
+            </div>`;
+        }).join('') || `<div class="muted-sm" style="text-align:center;padding:24px;">${K.esc(K.L('ምርት ለማሳተም «ምርት / ፎቶ አሳትም» ይንኩ', 'Tap Publish to add products and photos'))}</div>`}
       </div>`;
   }
 
@@ -1281,7 +1486,10 @@
     });
     const sig = `${filters.source}|${activeCat}|${q}|${filters.availability}|${filters.location}|${filters.spec}|${filters.priceBand}|${filters.sortBy}`;
     if (sig !== lastSig) { lastSig = sig; pageLimit = 48; }
+    grid.className = `km-grid${viewMode === 'list' ? ' is-list' : ''}`;
     grid.innerHTML = buildProductCardsHtml(res.items, K.commerce.fmtCurrency);
+    const cntEl = document.getElementById('kmResCount');
+    if (cntEl) cntEl.textContent = `${res.items.length} ${K.L('ምርቶች', 'items')}`;
     const clr = document.getElementById('kmSearchClr');
     if (clr) clr.style.display = q ? 'inline-flex' : 'none';
     return true;
@@ -1291,7 +1499,6 @@
     ensurePdpCss();
     K.commerce?.sweepExpiredReservations?.();
 
-    // Normalize legacy sub-tab keys seamlessly (zero breaking changes!)
     let activeTab = sub || 'all';
     if (activeTab === 'ads' || activeTab === 'catalog') {
       filters.source = activeTab;
@@ -1307,6 +1514,8 @@
     const ordCnt = K.commerce?.getActiveOrderCount?.() || 0;
     const canSell = K.isOwner() || K.hasPerm('sellPrice') || K.hasPerm('banks');
     const filterIconSvg = '<svg class="ic-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg>';
+    const gridIco = '<svg class="ic-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>';
+    const listIco = '<svg class="ic-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1" fill="currentColor"/><circle cx="4" cy="12" r="1" fill="currentColor"/><circle cx="4" cy="18" r="1" fill="currentColor"/></svg>';
 
     root.innerHTML = `
       <div class="km-shell">
@@ -1341,24 +1550,27 @@
                 <span>${K.esc(K.L('ሁሉም', 'All'))}</span>
               </button>
               <button type="button" role="tab" aria-selected="${activeTab === 'rfqs'}" class="km-tab ${activeTab === 'rfqs' ? 'active' : ''}" onclick="Kora.ui.switchSubTab('rfqs')">
-                <span>${K.esc(K.L('ጅምላ / RFQ', 'Wholesale / RFQ'))}</span>
+                <span>${K.esc(K.L('ጅምላ / RFQ', 'RFQ'))}</span>
                 ${rfqCnt > 0 ? `<span class="km-tab-cnt">${rfqCnt}</span>` : ''}
               </button>
               <button type="button" role="tab" aria-selected="${activeTab === 'orders'}" class="km-tab ${activeTab === 'orders' ? 'active' : ''}" onclick="Kora.ui.switchSubTab('orders')">
                 <span>${K.esc(K.L('ትዕዛዞች', 'Orders'))}</span>
                 ${ordCnt > 0 ? `<span class="km-tab-cnt">${ordCnt}</span>` : ''}
               </button>
+              <button type="button" role="tab" aria-selected="${activeTab === 'earn'}" class="km-tab ${activeTab === 'earn' ? 'active' : ''}" onclick="Kora.ui.switchSubTab('earn')">
+                <span>${K.esc(K.L('ኮሚሽን / ገቢ', 'Earn'))}</span>
+              </button>
             </nav>
 
             ${canSell ? `
               <button type="button" class="km-role-toggle ${activeTab === 'manage' ? 'on' : ''}" onclick="Kora.ui.switchSubTab('${activeTab === 'manage' ? 'all' : 'manage'}')">
                 ${K.ico(activeTab === 'manage' ? 'check' : 'plus', 'ic-xs')}
-                <span>${K.esc(K.L('ሽያጭ / አስተዳድር', 'Sell / Manage'))}</span>
+                <span>${K.esc(K.L('ሽያጭ', 'Sell'))}</span>
               </button>` : ''}
           </div>
         </header>
 
-        <div id="kmContentSlot"></div>
+        <div id="kmContentSlot" class="km-content-wrap"></div>
       </div>`;
 
     const slot = document.getElementById('kmContentSlot');
@@ -1367,9 +1579,10 @@
     if (activeTab === 'rfqs') { K.commerce.renderRfqsTab(slot); return; }
     if (activeTab === 'orders') { K.commerce.renderOrdersTab(slot); return; }
     if (activeTab === 'cart') { K.commerce.renderCartPro(slot); return; }
+    if (activeTab === 'earn') { renderEarnHubBody(slot); return; }
     if (activeTab === 'manage') { renderSellerStudioBody(slot); return; }
 
-    // Discovery Product Feed ('all')
+    // Discovery 2-Column Product Feed ('all')
     const allSource = enrichListings('all');
     const cats = Array.from(new Set(allSource.map((a) => (a.category || '').trim()).filter((c) => c && c !== '-')));
     const activeCat = (K.state.categoryFilter && K.state.categoryFilter !== 'ALL' && cats.includes(K.state.categoryFilter)) ? K.state.categoryFilter : 'ALL';
@@ -1381,7 +1594,15 @@
     const sig = `${filters.source}|${activeCat}|${q}|${filters.availability}|${filters.location}|${filters.spec}|${filters.priceBand}|${filters.sortBy}`;
     if (sig !== lastSig) { lastSig = sig; pageLimit = 48; }
 
-    slot.innerHTML = `<div id="kmResultsGrid" class="km-grid">${buildProductCardsHtml(res.items, fmt)}</div>`;
+    slot.innerHTML = `
+      <div class="km-util-bar">
+        <span id="kmResCount" class="km-util-meta">${res.items.length} ${K.esc(K.L('ምርቶች', 'items'))}${activeCat !== 'ALL' ? ` · ${K.esc(activeCat)}` : ''}</span>
+        <div class="km-view-switch" role="group" aria-label="${K.esc(K.L('የእይታ ዘይቤ', 'View Mode'))}">
+          <button type="button" class="km-view-btn ${viewMode !== 'list' ? 'on' : ''}" aria-label="Grid" onclick="KoraCommercePdp.setViewMode('grid')">${gridIco}</button>
+          <button type="button" class="km-view-btn ${viewMode === 'list' ? 'on' : ''}" aria-label="List" onclick="KoraCommercePdp.setViewMode('list')">${listIco}</button>
+        </div>
+      </div>
+      <div id="kmResultsGrid" class="km-grid${viewMode === 'list' ? ' is-list' : ''}">${buildProductCardsHtml(res.items, fmt)}</div>`;
   }
 
   function showSkeletonTransition(root, cb) {
@@ -1397,9 +1618,44 @@
     openExpressCheckout, recalcExpressFreight, confirmExpressCheckout,
     openPdpSheet, closePdpSheet, renderPdpSheet, openReviewModal,
     openFilterSheet, closeFilterSheet, renderFilterSheet,
-    renderMarketplaceView, showSkeletonTransition,
+    openBrokerWithdrawModal, renderMarketplaceView, showSkeletonTransition,
     isPdpOpen() { return Boolean(pdpState.open); },
     isFilterOpen() { return Boolean(filters.showFilterBar); },
+    setViewMode(m) {
+      viewMode = m === 'list' ? 'list' : 'grid';
+      K.vib(10);
+      K.ui?.renderView?.();
+    },
+    setPdpPhoto(idx) {
+      pdpState.photoIdx = Math.max(0, Number(idx || 0));
+      renderPdpSheet();
+    },
+    quickAddToCart(id) {
+      const item = enrichListings('all').find((x) => K.sameId(x.id, id));
+      if (!item) return;
+      if (!Array.isArray(K.state.marketCart)) K.state.marketCart = [];
+      const addQty = Math.max(1, Number(item.moq || 1));
+      const tierP = K.commerce.resolveTierPriceEtb(item.basePrice, item.tiers, addQty);
+      const ex = K.state.marketCart.find((x) => x.id === item.id);
+      if (ex) { ex.qty = K.round4(Number(ex.qty || 0) + addQty); ex.bulkPrice = K.commerce.resolveTierPriceEtb(item.basePrice, item.tiers, ex.qty); }
+      else K.state.marketCart.push({ id: item.id, itemId: item.itemId, title: item.title, seller: item.seller, basePrice: item.basePrice, bulkMin: item.tiers?.[0]?.minQty || 10, bulkPrice: tierP, qty: addQty, unit: item.unitLabel });
+      K.vib(12);
+      K.saveState();
+      K.ui?.renderBottomNav?.(); K.ui?.renderView?.();
+      K.ui?.toast(`${item.title} (+${K.fmtNum(addQty)})`, 'ok');
+    },
+    confirmBrokerWithdraw(btn = null) {
+      K.ui?.withBusy(btn, async () => {
+        const res = await K.affiliate.requestBrokerPayout({
+          amountEtb: Number(document.getElementById('bwAmt')?.value || 0),
+          gateway: document.getElementById('bwGw')?.value || 'TELEBIRR',
+          payoutAccount: document.getElementById('bwAcc')?.value || ''
+        });
+        if (!res.ok) { K.ui?.toast(K.formatError(res.error) || res.error, 'err'); return; }
+        K.ui?.closeModal(); K.ui?.renderView?.();
+        K.ui?.toast(K.L('የኮሚሽን ክፍያ ጥያቄ ተልኳል ✓', 'Commission payout submitted ✓'), 'ok');
+      });
+    },
     toggleFilterPanel() { if (filters.showFilterBar) closeFilterSheet(); else openFilterSheet(); K.vib(10); },
     setFilter(k, v, fromSheet = false) {
       filters[k] = v; K.vib(10);

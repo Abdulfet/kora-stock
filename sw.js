@@ -18,6 +18,7 @@ const SHELL_ASSETS = [
   './kora-ops.js',
   './kora-admin.js',
   './kora-escrow.js',
+  './kora-media-affiliate.js',
   './kora-commerce.js',
   './kora-commerce-pdp.js',
   './kora-freight.js',

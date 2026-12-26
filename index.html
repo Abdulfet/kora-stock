@@ -9,7 +9,7 @@
   <meta name="theme-color" id="metaThemeColor" content="#060a12">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: blob: https://*.tile.openstreetmap.org https://server.arcgisonline.com https://*.basemaps.cartocdn.com; connect-src 'self' https://*.supabase.co https://router.project-osrm.org https://*.tile.openstreetmap.org https://server.arcgisonline.com https://*.basemaps.cartocdn.com; media-src 'self' blob:; object-src 'none'; base-uri 'self';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: blob: https://*.supabase.co https://*.tile.openstreetmap.org https://server.arcgisonline.com https://*.basemaps.cartocdn.com; connect-src 'self' https://*.supabase.co https://router.project-osrm.org https://*.tile.openstreetmap.org https://server.arcgisonline.com https://*.basemaps.cartocdn.com; media-src 'self' blob:; object-src 'none'; base-uri 'self';">
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <style>
@@ -147,6 +147,9 @@
     .subtab.is-focus-tab { height: 28px; margin: 6px 2px; padding: 0 10px; border-radius: 14px; background: var(--pill-teal-bg); color: var(--teal-ink); font-size: 11.5px; font-weight: 700; }
 
     .viewport { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; gap: 11px; padding: 12px 12px calc(86px + env(safe-area-inset-bottom)); }
+    /* Market Mode: Zero Sticky Bleed between Topbar and Sticky Search Header */
+    .shell.market-mode .topbar { background: var(--bg); backdrop-filter: none; -webkit-backdrop-filter: none; border-bottom-color: transparent; padding-bottom: 4px; }
+    .shell.market-mode .viewport { padding: 0 0 calc(86px + env(safe-area-inset-bottom)) !important; gap: 0 !important; }
 
     /* ==================== Drawer ==================== */
     .drawer-bg { position: fixed; inset: 0; background: rgba(4, 7, 14, 0.62); backdrop-filter: blur(6px); z-index: 600; display: none; }
@@ -652,6 +655,7 @@
   <script src="./kora-ops.js"></script>
   <script src="./kora-admin.js"></script>
   <script src="./kora-escrow.js"></script>
+  <script src="./kora-media-affiliate.js"></script>
   <script src="./kora-commerce.js"></script>
   <script src="./kora-commerce-pdp.js"></script>
   <script src="./kora-freight.js"></script>
@@ -1143,6 +1147,14 @@
       const row = document.getElementById('searchRow');
       const btn = document.getElementById('btnSearchTop');
       const inp = document.getElementById('globalSearch');
+      const isMarketPro = K.state.activeMainTab === 'market' && K.state.cfg.modCommercePro !== false && Boolean(window.KoraCommerce && window.KoraCommercePdp);
+      if (isMarketPro) {
+        searchOpen = false;
+        if (row) row.classList.remove('open');
+        if (btn) btn.style.display = 'none';
+        return;
+      }
+      if (btn) btn.style.display = '';
       const hasVal = Boolean(inp?.value?.trim());
       if (hasVal) searchOpen = true;
       if (row) row.classList.toggle('open', searchOpen);
@@ -1370,7 +1382,9 @@
 
     function syncShellFocusMode() {
       const isTally = K.state.activeMainTab === 'tally';
+      const isMarketPro = K.state.activeMainTab === 'market' && K.state.cfg.modCommercePro !== false && Boolean(window.KoraCommerce && window.KoraCommercePdp);
       document.getElementById('appShell')?.classList.toggle('tally-focus', isTally);
+      document.getElementById('appShell')?.classList.toggle('market-mode', isMarketPro);
       const backBtn = document.getElementById('btnTallyBackTop');
       if (backBtn) backBtn.innerHTML = K.ico('back', 'ic-sm');
       if (!isTally) {
