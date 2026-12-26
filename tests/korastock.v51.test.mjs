@@ -128,8 +128,9 @@ test('v51 Navigation Contract: Market tab RBAC/kill-switch & Tally inside Wareho
 
   // Verify index.html structure: Bottom Nav uses market (not tally), Warehouse subtabs include tally
   const html = fs.readFileSync('./index.html', 'utf8');
-  assert.ok(html.includes("{ k: 'market', ico: 'market', lbl: K.t('tMarket')"), 'Bottom nav must include Market tab');
-  assert.ok(!html.includes("{ k: 'tally', ico: 'tally', lbl: K.t('tTally'), show: K.state.cfg.counter"), 'Bottom nav must not include Tally tab');
+  const bottomNavBlock = html.split('function renderBottomNav')[1].split('function renderSubTabs')[0];
+  assert.ok(bottomNavBlock.includes("{ k: 'market', ico: 'market', lbl: K.t('tMarket')"), 'Bottom nav must include Market tab');
+  assert.ok(!bottomNavBlock.includes("{ k: 'tally', ico: 'tally'"), 'Bottom nav must not include Tally tab');
   assert.ok(html.includes("{ k: 'tally', lbl: K.t('sTally')"), 'Warehouse subtabs must include Tally');
 });
 
@@ -1271,7 +1272,7 @@ test('v51 Release Candidate Audit Hardening: Anti-Fraud OTP Masking, Zero QR Bac
   assert.ok(!platSrc.includes("toast(r.error, 'err')"), 'Raw error codes must not leak in Platform Hub toasts');
 
   // 5. Deadlock-Free Atomic Checkout SQL RPC Contract
-  const sql50 = fs.readFileSync('./supabase/migrations/20261226_v51_atomic_checkout_rpc.sql', 'utf8');
+  const sql50 = fs.readFileSync('./supabase/migrations/20261226_v50_atomic_checkout_rpc.sql', 'utf8');
   assert.ok(sql50.includes('CREATE OR REPLACE FUNCTION public.rpc_checkout_confirm('));
   assert.ok(sql50.includes("ORDER BY (x->>'item_id')::UUID ASC"), 'Deterministic lock ordering required to prevent deadlocks');
   assert.ok(sql50.includes('FOR UPDATE'), 'Row-level lock required for concurrent stock checks');
