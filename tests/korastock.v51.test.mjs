@@ -1321,3 +1321,99 @@ test('v51 Client-to-Supabase 100% RPC Contract Alignment & UUID-Safe Cloud Queue
     assert.ok(sql51.includes(`CREATE OR REPLACE FUNCTION public.${fn}(`), `Missing harmonized companion RPC ${fn}`);
   }
 });
+
+test('v51 Studio Neural Amharic Voice Pack: 44 MP3 Clips, Fetch/IDB Loader, WebAudio Playback & Gender UI', async () => {
+  // 1. Verify all 44 generated MP3 clips exist, are non-empty, and male != female
+  for (let i = 0; i < 22; i++) {
+    const mBuf = fs.readFileSync(`./voice/male/w${i}.mp3`);
+    const fBuf = fs.readFileSync(`./voice/female/w${i}.mp3`);
+    assert.ok(mBuf.length > 400, `voice/male/w${i}.mp3 too small`);
+    assert.ok(fBuf.length > 400, `voice/female/w${i}.mp3 too small`);
+    assert.notEqual(Buffer.compare(mBuf, fBuf), 0, `male/w${i}.mp3 and female/w${i}.mp3 must differ`);
+  }
+
+  // 2. Verify runtime fetch -> decodeAudioData -> WebAudio playback (ZERO speechSynthesis fallback!)
+  const fetchedUrls = [];
+  const startedClips = [];
+  let speechFallbackCalls = 0;
+  const store = new Map();
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder, ArrayBuffer, Uint8Array,
+    navigator: { onLine: true, vibrate: () => {} },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    fetch: async (url) => {
+      fetchedUrls.push(String(url));
+      const base = String(url).split('?')[0];
+      const clean = base.startsWith('./') ? base.slice(2) : base;
+      const buf = fs.readFileSync(`./${clean}`);
+      const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+      return { ok: true, status: 200, arrayBuffer: async () => ab };
+    },
+    AudioContext: class MockAudioContext {
+      constructor() { this.state = 'running'; this.currentTime = 1.0; this.destination = {}; }
+      async resume() { this.state = 'running'; }
+      async decodeAudioData(ab) { return { duration: 0.35, byteLength: ab.byteLength }; }
+      createBufferSource() {
+        const node = {
+          buffer: null, playbackRate: { value: 1 },
+          connect() {},
+          start(at) { startedClips.push({ at, rate: this.playbackRate.value, len: this.buffer?.byteLength || 0 }); },
+          stop() {}
+        };
+        return node;
+      }
+    },
+    speechSynthesis: {
+      cancel() {},
+      getVoices() { return []; },
+      speak() { speechFallbackCalls++; }
+    },
+    document: {
+      hidden: false,
+      documentElement: { attrs: { 'data-theme': 'dark' }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } },
+      addEventListener: () => {},
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(fs.readFileSync('./kora-core.js', 'utf8'), sandbox, { filename: 'kora-core.js' });
+  const K = sandbox.Kora;
+
+  assert.equal(K.getVoiceClipUrl('male', 'አንድ'), './voice/male/w1.mp3');
+  assert.equal(K.getVoiceClipUrl('female', 'ሃያ'), './voice/female/w12.mp3');
+
+  // Speak 25 ("ሃያ አምስት") in female Amharic voice -> must fetch w12.mp3 & w5.mp3 and play via AudioContext!
+  K.state.tallyCfg.voiceCallout = true;
+  K.state.tallyCfg.voiceLang = 'am';
+  K.state.tallyCfg.voiceGender = 'female';
+  K.state.tallyCfg.voiceSpeed = 1.0;
+  await K.speakCount(25, 125);
+
+  assert.ok(fetchedUrls.includes('./voice/female/w12.mp3'), 'Must fetch female ሃያ (w12.mp3)');
+  assert.ok(fetchedUrls.includes('./voice/female/w5.mp3'), 'Must fetch female አምስት (w5.mp3)');
+  assert.equal(startedClips.length, 2, 'Both tokens of 25 must play via WebAudio');
+  assert.equal(startedClips[0].rate, 1.0, 'Default playbackRate must be 1.0 for pre-sped neural clips');
+  assert.equal(speechFallbackCalls, 0, 'Must NOT fall back to robotic speechSynthesis when MP3 clips load');
+
+  // Preload full male pack -> 22/22 ready
+  const pre = await K.preloadVoicePack('male');
+  assert.equal(pre.ok, true);
+  assert.equal(pre.loaded, 22);
+  assert.equal(K.getVoicePackStatus('male').ready, true);
+
+  // 3. Verify UI & SW voice contracts
+  const opsSrc = fs.readFileSync('./kora-ops.js', 'utf8');
+  const swSrc = fs.readFileSync('./sw.js', 'utf8');
+  assert.ok(opsSrc.includes('id="tcVg"') && opsSrc.includes('testVoiceNow()') && opsSrc.includes('reloadVoicePack()'), 'Tally settings must expose Voice Gender, Test & Reload controls');
+  assert.ok(swSrc.includes('VOICE_CACHE') && swSrc.includes("'/voice/'"), 'sw.js must cache /voice/*.mp3 offline');
+});
