@@ -4,6 +4,7 @@
 // =============================================================================
 const SHELL_CACHE = 'korastock-shell-v51';
 const CDN_CACHE = 'korastock-cdn-v51';
+const VOICE_CACHE = 'korastock-voice-v51';
 
 const SHELL_ASSETS = [
   './',
@@ -46,7 +47,7 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((k) => k !== SHELL_CACHE && k !== CDN_CACHE)
+            .filter((k) => k !== SHELL_CACHE && k !== CDN_CACHE && k !== VOICE_CACHE)
             .map((k) => caches.delete(k))
         )
       )
@@ -84,6 +85,22 @@ self.addEventListener('fetch', (event) => {
             .then((res) => { if (res && res.ok) cache.put(req, res.clone()); return res; })
             .catch(() => hit || new Response('', { status: 503, statusText: 'Offline' }));
           return hit || net;
+        })
+      )
+    );
+    return;
+  }
+
+  // Same-origin Studio Amharic Voice Clips (/voice/*.mp3): Cache-First for <10ms offline tally
+  if (url.pathname.includes('/voice/') && url.pathname.endsWith('.mp3')) {
+    event.respondWith(
+      caches.open(VOICE_CACHE).then((cache) =>
+        cache.match(req).then((hit) => {
+          if (hit) return hit;
+          return fetch(req).then((res) => {
+            if (res && res.ok) cache.put(req, res.clone());
+            return res;
+          }).catch(() => new Response('', { status: 503, statusText: 'Offline' }));
         })
       )
     );

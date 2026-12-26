@@ -1423,6 +1423,9 @@
     destroyLeafletMap();
     syncTallyTopbar();
     startCadenceTicker();
+    if (K.state.tallyCfg?.voiceCallout && K.state.tallyCfg?.voiceLang !== 'en') {
+      K.preloadVoicePack?.(K.state.tallyCfg.voiceGender).catch?.(() => {});
+    }
 
     const ctx = getTallyCtx();
     const sub = ctx.sub;
@@ -2840,9 +2843,40 @@
     },
     toggleVoice() {
       K.state.tallyCfg.voiceCallout = !K.state.tallyCfg.voiceCallout;
-      if (!K.state.tallyCfg.voiceCallout) K.stopVoice();
+      if (!K.state.tallyCfg.voiceCallout) {
+        K.stopVoice();
+      } else {
+        K.ensureAudioCtx?.();
+        if (K.state.tallyCfg.voiceLang !== 'en') K.preloadVoicePack?.(K.state.tallyCfg.voiceGender).catch?.(() => {});
+        K.speakCount(1, 1);
+      }
       K.vib(14); K.saveState(); syncTallyTopbar();
       K.ui?.toast(K.state.tallyCfg.voiceCallout ? K.L('የድምፅ ቆጠራ በርቷል', 'Voice ON') : K.L('የድምፅ ቆጠራ ጠፍቷል', 'Voice OFF'));
+    },
+    testVoiceNow() {
+      K.ensureAudioCtx?.();
+      const testCfg = {
+        voiceCallout: true,
+        voiceLang: document.getElementById('tcVl')?.value || K.state.tallyCfg.voiceLang || 'am',
+        voiceGender: document.getElementById('tcVg')?.value || K.state.tallyCfg.voiceGender || 'male',
+        voiceMode: document.getElementById('tcVm')?.value || K.state.tallyCfg.voiceMode || 'LOADS',
+        voiceReadStyle: document.getElementById('tcVrs')?.value || K.state.tallyCfg.voiceReadStyle || 'SHORT',
+        voiceSpeed: Number(document.getElementById('tcVs')?.value || K.state.tallyCfg.voiceSpeed || 1.0)
+      };
+      K.speakCount(25, 125, testCfg);
+    },
+    async reloadVoicePack() {
+      const g = document.getElementById('tcVg')?.value || K.state.tallyCfg.voiceGender || 'male';
+      K.ui?.toast(K.L('የአማርኛ ድምፅ ፓክ እየተጫነ ነው...', 'Loading Amharic voice pack...'));
+      const res = await K.preloadVoicePack?.(g, true);
+      const badge = document.getElementById('tcVStat');
+      if (badge && res) badge.textContent = `${res.loaded}/${res.total}`;
+      if (res?.ok) {
+        K.ui?.toast(K.L('የአማርኛ ድምፅ ፓክ ተዘጋጅቷል ✓', 'Amharic voice pack ready ✓'), 'ok');
+        K.speakCount(1, 1, { voiceCallout: true, voiceLang: 'am', voiceGender: g, voiceSpeed: Number(document.getElementById('tcVs')?.value || 1.0) });
+      } else {
+        K.ui?.toast(K.L('የድምፅ ፋይሎች ማውረድ አልተቻለም (ኢንተርኔት ያረጋግጡ)', 'Could not load voice clips (check internet)'), 'err');
+      }
     },
     togglePause() { tallyPaused = !tallyPaused; K.vib(18); syncTallyTopbar(); K.ui?.renderView(); },
     addStroke, patchTallyLiveDOM,
@@ -2889,7 +2923,18 @@
           </div>
           <div class="grid-2">
             <div><label class="lbl">${K.esc(K.L('የድምፅ ቋንቋ', 'Voice Lang'))}</label><select id="tcVl" class="sel sm"><option value="am" ${c.voiceLang !== 'en' ? 'selected' : ''}>አማርኛ</option><option value="en" ${c.voiceLang === 'en' ? 'selected' : ''}>English</option></select></div>
-            <div><label class="lbl">${K.esc(K.L('የንባብ ፍጥነት', 'Speed'))}</label><select id="tcVs" class="sel sm">${[1.0, 1.2, 1.4].map((s) => `<option value="${s}" ${Number(c.voiceSpeed) === s ? 'selected' : ''}>${s}×</option>`).join('')}</select></div>
+            <div><label class="lbl">${K.esc(K.L('የድምፅ ፆታ', 'Voice Gender'))}</label><select id="tcVg" class="sel sm"><option value="male" ${c.voiceGender !== 'female' ? 'selected' : ''}>${K.esc(K.L('ወንድ (አመሀ)', 'Male (Ameha)'))}</option><option value="female" ${c.voiceGender === 'female' ? 'selected' : ''}>${K.esc(K.L('ሴት (መቅደስ)', 'Female (Mekdes)'))}</option></select></div>
+          </div>
+          <div class="grid-2">
+            <div><label class="lbl">${K.esc(K.L('የድምፅ ቆጠራ ዓይነት', 'Announce'))}</label><select id="tcVm" class="sel sm"><option value="LOADS" ${c.voiceMode !== 'TOTAL' ? 'selected' : ''}>${K.esc(K.L('ዙር / ጫኝ', 'Loads Count'))}</option><option value="TOTAL" ${c.voiceMode === 'TOTAL' ? 'selected' : ''}>${K.esc(K.L('ጠቅላላ ብዛት', 'Total Qty'))}</option></select></div>
+            <div><label class="lbl">${K.esc(K.L('የንባብ ዘይቤ', 'Read Style'))}</label><select id="tcVrs" class="sel sm"><option value="SHORT" ${(c.voiceReadStyle || 'SHORT') === 'SHORT' ? 'selected' : ''}>${K.esc(K.L('አጭር (0-99)', 'Short (0-99)'))}</option><option value="FULL" ${c.voiceReadStyle === 'FULL' ? 'selected' : ''}>${K.esc(K.L('ሙሉ ቁጥር', 'Full Number'))}</option><option value="CYCLE10" ${c.voiceReadStyle === 'CYCLE10' ? 'selected' : ''}>${K.esc(K.L('1-10 ዑደት', '1-10 Cycle'))}</option></select></div>
+          </div>
+          <div class="grid-2" style="align-items:end;">
+            <div><label class="lbl">${K.esc(K.L('የንባብ ፍጥነት', 'Speed'))}</label><select id="tcVs" class="sel sm">${[0.9, 1.0, 1.15, 1.3].map((s) => `<option value="${s}" ${Math.abs(Number(c.voiceSpeed || 1.0) - s) < 0.06 ? 'selected' : ''}>${s}×</option>`).join('')}</select></div>
+            <div class="row-gap" style="justify-content:flex-end;">
+              <button type="button" class="btn teal sm" onclick="KoraOps.testVoiceNow()">${K.ico('volOn', 'ic-xs')}<span>${K.esc(K.L('ሞክር', 'Test'))}</span></button>
+              <button type="button" class="btn muted sm" onclick="KoraOps.reloadVoicePack()" title="${K.esc(K.L('የድምፅ ፓክ አድስ', 'Reload voice pack'))}"><span id="tcVStat" class="mono">${K.getVoicePackStatus?.(c.voiceGender)?.loaded || 0}/22</span></button>
+            </div>
           </div>
           <label class="chk-row"><input id="tcVoc" type="checkbox" ${c.voiceCallout ? 'checked' : ''}><span>${K.esc(K.L('የድምፅ ቆጠራ አብራ', 'Voice Callout'))}</span></label>
           <label class="chk-row"><input id="tcTim" type="checkbox" ${c.showTimer !== false ? 'checked' : ''}><span>${K.esc(K.L('የመጨረሻ ንክኪ ሰዓት ቆጣሪ + ብርሃን', 'Last-Tap Timer + Glow'))}</span></label>
@@ -2906,12 +2951,16 @@
         carriers: Number(document.getElementById('tcCar')?.value || 0),
         cooldownMs: Number(document.getElementById('tcCd')?.value || 500),
         voiceLang: document.getElementById('tcVl')?.value || 'am',
-        voiceSpeed: Number(document.getElementById('tcVs')?.value || 1.2),
+        voiceGender: document.getElementById('tcVg')?.value || 'male',
+        voiceMode: document.getElementById('tcVm')?.value || 'LOADS',
+        voiceReadStyle: document.getElementById('tcVrs')?.value || 'SHORT',
+        voiceSpeed: Number(document.getElementById('tcVs')?.value || 1.0),
         voiceCallout: Boolean(document.getElementById('tcVoc')?.checked),
         showTimer: Boolean(document.getElementById('tcTim')?.checked),
         autoPauseCall: Boolean(document.getElementById('tcAutoP')?.checked),
         strongHaptics: Boolean(document.getElementById('tcHap')?.checked)
       });
+      if (K.state.tallyCfg.voiceCallout && K.state.tallyCfg.voiceLang !== 'en') K.preloadVoicePack?.(K.state.tallyCfg.voiceGender).catch?.(() => {});
       K.saveState(); syncTallyTopbar(); K.ui?.closeModal(); K.ui?.renderView(); K.ui?.toast(K.t('savedOk'), 'ok');
     },
     commitTally,

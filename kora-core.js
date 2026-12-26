@@ -27,6 +27,7 @@
     'አስር', 'አስራ', 'ሃያ', 'ሰላሳ', 'አርባ', 'ሃምሳ', 'ስልሳ', 'ሰባ', 'ሰማንያ', 'ዘጠና',
     'መቶ', 'ሺህ'
   ];
+  const AM_VOICE_INDEX = new Map(AM_VOICE_WORDS.map((w, i) => [w, i]));
 
   // ---------------------------------------------------------------------------
   // 1. Crisp SVG Icons (Unified — zero emoji regex hacks)
@@ -674,7 +675,7 @@
       tallyCfg: {
         triggerMode: 'TAP', visualMode: 'BATCH10', carriers: 0, showTimer: true,
         cooldownMs: 500, autoPauseCall: true, voiceCallout: false, voiceMode: 'LOADS',
-        voiceLang: 'am', voiceGender: 'male', voiceReadStyle: 'SHORT', voiceSpeed: 1.2, strongHaptics: true,
+        voiceLang: 'am', voiceGender: 'male', voiceReadStyle: 'SHORT', voiceSpeed: 1.0, strongHaptics: true,
         camSensitivity: 26, camCooldownMs: 1100
       },
       tally: { carry: 5, activeTicketId: '', tickets: [], free: { label: '', target: 0, lockTarget: true, strokes: [] }, audit: { itemId: 'it_1', branch: 'ዋና መጋዘን', strokes: [] }, logs: [] },
@@ -1632,11 +1633,17 @@
   };
 
   // ---------------------------------------------------------------------------
-  // 8. Audio, Haptics & Fast Offline Amharic Voice Engine (0-9999 + IndexedDB)
+  // 8. Audio, Haptics & Studio Neural Amharic Voice Engine (0-9999 + MP3 + IDB)
   // ---------------------------------------------------------------------------
+  const VOICE_PACK_VER = 'v22';
   let audioCtx = null;
   let voiceDbPromise = null;
   const decodedVoiceMem = new Map();
+  const voiceRawInFlight = new Map();
+  const voicePackState = {
+    male: { loaded: 0, total: AM_VOICE_WORDS.length, loading: false, ready: false },
+    female: { loaded: 0, total: AM_VOICE_WORDS.length, loading: false, ready: false }
+  };
   let activeVoiceNodes = [];
   let voicePlaySeq = 0;
 
@@ -1665,7 +1672,7 @@
     voiceDbPromise = new Promise((resolve) => {
       if (!('indexedDB' in global)) return resolve(null);
       try {
-        const req = indexedDB.open('kora_voice_pack_v32', 1);
+        const req = indexedDB.open('kora_voice_pack_v51', 1);
         req.onupgradeneeded = () => {
           const db = req.result;
           if (!db.objectStoreNames.contains('clips')) db.createObjectStore('clips');
@@ -1698,6 +1705,97 @@
         tx.onerror = () => resolve();
       } catch { resolve(); }
     });
+  }
+
+  function getVoiceClipUrl(gender, word) {
+    const g = gender === 'female' ? 'female' : 'male';
+    const idx = AM_VOICE_INDEX.get(word);
+    if (idx === undefined) return '';
+    return `./voice/${g}/w${idx}.mp3`;
+  }
+
+  async function fetchVoiceClipRaw(gender, word, forceRefresh = false) {
+    const g = gender === 'female' ? 'female' : 'male';
+    const url = getVoiceClipUrl(g, word);
+    if (!url) return null;
+    const key = `${VOICE_PACK_VER}:${g}:${word}`;
+
+    if (!forceRefresh) {
+      const cached = await idbGetClip(key);
+      if (cached && cached.byteLength > 300) return cached;
+    }
+
+    if (voiceRawInFlight.has(key)) return voiceRawInFlight.get(key);
+    const p = (async () => {
+      if (typeof global.fetch !== 'function') return null;
+      try {
+        const fetchUrl = forceRefresh ? `${url}?v=${Date.now()}` : url;
+        const res = await global.fetch(fetchUrl, { cache: forceRefresh ? 'no-store' : 'force-cache' });
+        if (!res || !res.ok) return null;
+        const arrBuf = await res.arrayBuffer();
+        if (!arrBuf || arrBuf.byteLength < 300) return null;
+        await idbPutClip(key, arrBuf.slice(0));
+        return arrBuf;
+      } catch {
+        return null;
+      } finally {
+        voiceRawInFlight.delete(key);
+      }
+    })();
+    voiceRawInFlight.set(key, p);
+    return p;
+  }
+
+  async function loadVoiceClipBuffer(gender, word, ctx, forceRefresh = false) {
+    const g = gender === 'female' ? 'female' : 'male';
+    const key = `${VOICE_PACK_VER}:${g}:${word}`;
+    if (!forceRefresh && decodedVoiceMem.has(key)) return decodedVoiceMem.get(key);
+    const raw = await fetchVoiceClipRaw(g, word, forceRefresh);
+    if (!raw || !ctx) return null;
+    try {
+      const buf = await ctx.decodeAudioData(raw.slice(0));
+      if (decodedVoiceMem.size >= 64) {
+        const firstKey = decodedVoiceMem.keys().next().value;
+        if (firstKey !== undefined) decodedVoiceMem.delete(firstKey);
+      }
+      decodedVoiceMem.set(key, buf);
+      return buf;
+    } catch {
+      return null;
+    }
+  }
+
+  async function preloadVoicePack(gender = null, forceRefresh = false) {
+    const g = (gender || state.tallyCfg?.voiceGender) === 'female' ? 'female' : 'male';
+    const st = voicePackState[g];
+    if (st.loading) return { ok: st.ready, gender: g, loaded: st.loaded, total: st.total, loading: true };
+    if (!forceRefresh && st.ready) return { ok: true, gender: g, loaded: st.loaded, total: st.total, loading: false };
+
+    st.loading = true;
+    if (forceRefresh) {
+      st.loaded = 0;
+      st.ready = false;
+      for (const k of Array.from(decodedVoiceMem.keys())) {
+        if (k.startsWith(`${VOICE_PACK_VER}:${g}:`)) decodedVoiceMem.delete(k);
+      }
+    }
+
+    let okCnt = 0;
+    for (let i = 0; i < AM_VOICE_WORDS.length; i += 6) {
+      const slice = AM_VOICE_WORDS.slice(i, i + 6);
+      const res = await Promise.all(slice.map((w) => fetchVoiceClipRaw(g, w, forceRefresh)));
+      res.forEach((raw) => { if (raw && raw.byteLength > 300) okCnt++; });
+      st.loaded = okCnt;
+    }
+
+    st.loading = false;
+    st.ready = okCnt === AM_VOICE_WORDS.length;
+    return { ok: st.ready, gender: g, loaded: okCnt, total: AM_VOICE_WORDS.length, loading: false };
+  }
+
+  function getVoicePackStatus(gender = null) {
+    const g = (gender || state.tallyCfg?.voiceGender) === 'female' ? 'female' : 'male';
+    return { gender: g, ...voicePackState[g] };
   }
 
   function numberToAmharicTokens(num) {
@@ -1754,11 +1852,14 @@
     try { if ('speechSynthesis' in global) global.speechSynthesis.cancel(); } catch {}
   }
 
-  async function speakCount(loadsNum, totalQty) {
-    const cfg = state.tallyCfg || {};
-    if (!cfg.voiceCallout) return;
+  async function speakCount(loadsNum, totalQty, overrideCfg = null) {
+    const cfg = overrideCfg ? { ...(state.tallyCfg || {}), ...overrideCfg } : (state.tallyCfg || {});
+    if (!cfg.voiceCallout && !overrideCfg) return;
     stopVoice();
     const mySeq = voicePlaySeq;
+    // Unlock AudioContext synchronously during user gesture BEFORE any async await
+    const ctx = ensureAudioCtx();
+
     const isTotal = cfg.voiceMode === 'TOTAL';
     let val = isTotal ? Number(totalQty || 0) : Number(loadsNum || 0);
     if ((cfg.voiceReadStyle || 'SHORT') === 'SHORT' && val >= 100 && val % 100 !== 0) val = val % 100;
@@ -1766,48 +1867,31 @@
 
     const wantAm = cfg.voiceLang !== 'en';
     const gender = cfg.voiceGender === 'female' ? 'female' : 'male';
-    const speed = Math.max(0.9, Math.min(1.5, Number(cfg.voiceSpeed || 1.2)));
+    const speed = Math.max(0.85, Math.min(1.4, Number(cfg.voiceSpeed || 1.0)));
 
-    if (wantAm) {
+    if (wantAm && ctx) {
       const tokens = numberToAmharicTokens(val);
-      const bufs = [];
-      let allHit = true;
-      for (const w of tokens) {
-        const key = `${gender}:${w}`;
-        let buf = decodedVoiceMem.get(key);
-        if (!buf) {
-          const raw = await idbGetClip(key);
-          if (raw) {
-            const ctx = ensureAudioCtx();
-            if (ctx) {
-              try {
-                buf = await ctx.decodeAudioData(raw.slice(0));
-                if (decodedVoiceMem.size >= 64) {
-                  const firstKey = decodedVoiceMem.keys().next().value;
-                  if (firstKey !== undefined) decodedVoiceMem.delete(firstKey);
-                }
-                decodedVoiceMem.set(key, buf);
-              } catch {}
-            }
-          }
+      const bufs = await Promise.all(tokens.map((w) => loadVoiceClipBuffer(gender, w, ctx)));
+      if (mySeq !== voicePlaySeq) return;
+      if (bufs.length && bufs.every(Boolean)) {
+        if (ctx.state === 'suspended') {
+          try { await ctx.resume(); } catch {}
         }
         if (mySeq !== voicePlaySeq) return;
-        if (!buf) { allHit = false; break; }
-        bufs.push(buf);
-      }
-      if (allHit && bufs.length) {
-        const ctx = ensureAudioCtx();
-        if (ctx) {
-          let at = ctx.currentTime + 0.02;
-          for (const b of bufs) {
-            const src = ctx.createBufferSource();
-            src.buffer = b; src.playbackRate.value = speed;
-            src.connect(ctx.destination); src.start(at);
-            activeVoiceNodes.push(src);
-            at += Math.max(0.08, (b.duration / speed) - 0.015);
-          }
-          return;
+        let at = ctx.currentTime + 0.015;
+        for (const b of bufs) {
+          const src = ctx.createBufferSource();
+          src.buffer = b;
+          src.playbackRate.value = speed;
+          src.connect(ctx.destination);
+          src.start(at);
+          activeVoiceNodes.push(src);
+          at += Math.max(0.06, (b.duration / speed) - 0.025);
         }
+        if (!voicePackState[gender].ready && !voicePackState[gender].loading) {
+          preloadVoicePack(gender).catch(() => {});
+        }
+        return;
       }
     }
 
@@ -1922,7 +2006,7 @@
     todayEatIso, nowEatTime, getWeekStartEat, toEthiopianDateStr,
     docNumInt, formatSmartDim, onSmartDimInput, compareItemsSmart, parseLtzInfo,
     csvSafeCell, compressImageFile, getSafeImgSrc, sha256Hex, hashPin, setUserPin, verifyUserPin, migrateLocalPins,
-    vib, playTone, speakCount, stopVoice,
+    vib, playTone, ensureAudioCtx, speakCount, stopVoice, getVoiceClipUrl, preloadVoicePack, getVoicePackStatus,
     idbGetClip, idbPutClip, readJson, writeJson, removeKey,
     getUnitLabel, getSubUnitLabel, getStyleLabel, formatLoc, getOrgName, getOrgTag,
     curUser, isOwner, hasPerm, isQtyOnlyUser, canAccessMainTab,
