@@ -92,7 +92,7 @@ test('Bank transfer accounting preserves net cash and updates individual account
 });
 
 test('All JS modules pass Node syntax compilation check & sw.js matches v51 manifest', () => {
-  const jsFiles = ['kora-core.js', 'kora-events.js', 'kora-grid.js', 'kora-trade.js', 'kora-ops.js', 'kora-admin.js', 'kora-escrow.js', 'kora-media-affiliate.js', 'kora-commerce.js', 'kora-commerce-pdp.js', 'kora-freight.js', 'kora-freight-driver.js', 'kora-platform.js', 'kora-doc-engine.js', 'kora-message-templates.js', 'kora-comm-hub.js', 'kora-design-system.js', 'sw.js'];
+  const jsFiles = ['kora-core.js', 'kora-events.js', 'kora-grid.js', 'kora-trade.js', 'kora-ops.js', 'kora-admin.js', 'kora-escrow.js', 'kora-media-affiliate.js', 'kora-discovery-engine.js', 'kora-commerce.js', 'kora-commerce-pdp.js', 'kora-freight.js', 'kora-freight-matcher.js', 'kora-freight-driver.js', 'kora-platform.js', 'kora-doc-engine.js', 'kora-message-templates.js', 'kora-comm-hub.js', 'kora-intelligence.js', 'kora-design-system.js', 'sw.js'];
   for (const fn of jsFiles) {
     const src = fs.readFileSync(fn, 'utf8');
     assert.doesNotThrow(() => new vm.Script(src, { filename: fn }), `Syntax error in ${fn}`);
@@ -1697,4 +1697,254 @@ test('v53 Unified Document, Export (PDF/PNG/XLSX/CSV/SMS), Bilingual Templates &
   });
   assert.equal(logged.recipientPhone, '+251911223344');
   assert.equal(C.getDocCommHistory('INV-00412').length, 1);
+});
+
+test('v54 Smart Discovery, Configurable 5-Signal Ranking, Bilingual Synonyms, Role Carousels, Zero Dead-Ends & Signal Batching', () => {
+  const sql54 = fs.readFileSync('./supabase/migrations/20261226_v54_smart_discovery_ranking.sql', 'utf8');
+  assert.ok(sql54.includes('CREATE EXTENSION IF NOT EXISTS pg_trgm'), 'pg_trgm extension required for bilingual fuzzy search');
+  assert.ok(sql54.includes('CREATE TABLE IF NOT EXISTS public.mkt_ranking_weights'), 'Configurable ranking weights table required');
+  assert.ok(sql54.includes('CREATE TABLE IF NOT EXISTS public.mkt_search_synonyms'), 'Bilingual synonyms table required');
+  assert.ok(sql54.includes('CREATE TABLE IF NOT EXISTS public.mkt_user_signals'), 'User behavioral signals table required');
+  assert.ok(sql54.includes('gin_trgm_ops'), 'GIN trigram index required for < 150ms search latency');
+  assert.ok(sql54.includes('rpc_discover_marketplace') && sql54.includes('rpc_ingest_user_signals_batch') && sql54.includes('rpc_get_smart_carousels'), 'All 3 discovery RPCs required');
+
+  const store = new Map();
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder, URLSearchParams,
+    location: { origin: 'https://abdulfet.github.io', pathname: '/kora-stock/', search: '' },
+    navigator: { onLine: true, vibrate: () => {} },
+    localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+    document: {
+      hidden: false, head: { appendChild: () => {} }, body: { appendChild: () => {} },
+      createElement: () => ({ id: '', textContent: '', setAttribute: () => {}, classList: { add: () => {}, remove: () => {} } }),
+      documentElement: { attrs: { 'data-theme': 'dark' }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } },
+      addEventListener: () => {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox; sandbox.globalThis = sandbox;
+  for (const fn of ['kora-core.js', 'kora-events.js', 'kora-escrow.js', 'kora-media-affiliate.js', 'kora-discovery-engine.js', 'kora-commerce.js', 'kora-commerce-pdp.js']) {
+    vm.runInNewContext(fs.readFileSync('./' + fn, 'utf8'), sandbox, { filename: fn });
+  }
+
+  const D = sandbox.KoraDiscovery;
+  const now = Date.now();
+
+  // 1. Configurable Weights sum strictly to 1.00 (30/25/20/15/10)
+  const w = D.getWeights('DEFAULT_BUYER');
+  assert.equal(+(w.wRelevance + w.wStockTrust + w.wEngagement + w.wPriceDeal + w.wColdStart).toFixed(2), 1.00);
+  assert.equal(w.coldStartHours, 72);
+
+  // 2. Bilingual Synonym Search ("steel" finds "አንግል ብረት", "ቱቦ" finds "D-Pipe")
+  const items = [
+    { id: 'lst_in', title: 'አንግል ብረት 40×40', category: 'Metal', basePrice: 1200, stockStatus: { qty: 60 }, trust: { onTimeRate: 99, tradeAssurance: true }, tiers: [{ minQty: 10, unitPrice: 1050 }], allowBrokers: true, commissionType: 'PERCENT', commissionValue: 8, createdAt: now - 3600000 * 6, _searchText: 'አንግል ብረት 40×40 Metal Kora' },
+    { id: 'lst_oos', title: 'አንግል ብረት 50×50', category: 'Metal', basePrice: 1400, stockStatus: { qty: 0 }, trust: { onTimeRate: 95, tradeAssurance: true }, tiers: [], allowBrokers: false, commissionValue: 0, createdAt: now - 86400000 * 30, _searchText: 'አንግል ብረት 50×50 Metal Kora' },
+    { id: 'lst_pipe', title: 'D-Pipe 25mm', category: 'Metal', basePrice: 900, stockStatus: { qty: 40 }, trust: { onTimeRate: 97, tradeAssurance: true }, tiers: [{ minQty: 20, unitPrice: 810 }], allowBrokers: true, commissionType: 'FIXED_UNIT', commissionValue: 50, createdAt: now - 86400000 * 15, _searchText: 'D-Pipe 25mm Metal Kora' }
+  ];
+
+  // Track user signals (view + cart + order) -> boosts engagement & recentlyViewed
+  D.trackSignal({ signalType: 'view', listingId: 'lst_in', category: 'Metal' });
+  D.trackSignal({ signalType: 'cart', listingId: 'lst_in', category: 'Metal' });
+  D.trackSignal({ signalType: 'order', listingId: 'lst_in', category: 'Metal' });
+  assert.ok(D.getPendingBatchCount() >= 3, 'Signals must batch for non-blocking cloud flush');
+
+  const synSearch = D.rankListings(items, { query: 'steel', nowMs: now });
+  assert.ok(synSearch.items.length >= 2, 'English "steel" must match Amharic "ብረት" via bilingual synonyms');
+  assert.equal(synSearch.items[0].id, 'lst_in', 'In-stock + fresh 72h cold-start + bulk deal + high velocity must outrank OOS listing');
+  assert.ok(synSearch.items[0]._score > synSearch.items.find((x) => x.id === 'lst_oos')._score * 2, 'Out-of-stock listing must be strongly demoted');
+
+  const pipeSearch = D.rankListings(items, { query: 'ቱቦ', nowMs: now });
+  assert.ok(pipeSearch.items.some((x) => x.id === 'lst_pipe'), 'Amharic "ቱቦ" must match "D-Pipe" via synonym dictionary');
+
+  // 3. Zero Dead-Ends Fallback + Suggest RFQ when nothing matches
+  const noHit = D.rankListings(items, { query: 'QuantumLaser999', nowMs: now });
+  assert.equal(noHit.items.length, 0);
+  assert.equal(noHit.isFallback, true);
+  assert.equal(noHit.suggestRfq, true);
+  assert.ok(noHit.fallbackItems.length > 0, 'Zero-match query must still return closest related fallback products');
+
+  // 4. Role-Aware Smart Carousels (Buyer + Broker High-Convert Earn Picks)
+  const carousels = D.getCarousels(items, { roleMode: 'BUYER', anchorItem: items[0] });
+  assert.ok(carousels.forYou.length >= 2);
+  assert.equal(carousels.recentlyViewed[0].id, 'lst_in');
+  assert.ok(carousels.hotWholesaleDeals.length >= 2);
+  assert.ok(carousels.frequentlyBoughtTogether.length >= 1);
+  assert.ok(carousels.highConvertEarnPicks.length === 2 && carousels.highConvertEarnPicks[0].id === 'lst_in', 'Broker carousel must rank high commission × velocity first');
+});
+
+test('v55 Smart Load-to-Carrier Matching, Backhaul Detection, Dynamic Fair Pricing & Atomic Wave Dispatch (SKIP LOCKED)', () => {
+  const sql55 = fs.readFileSync('./supabase/migrations/20261226_v55_freight_matching_wave_dispatch.sql', 'utf8');
+  assert.ok(sql55.includes('FOR UPDATE SKIP LOCKED'), 'Atomic load claim & wave dispatch must use FOR UPDATE SKIP LOCKED');
+  assert.ok(sql55.includes('CREATE TABLE IF NOT EXISTS public.frt_matching_weights'), 'Configurable matching weights table required');
+  assert.ok(sql55.includes('CREATE TABLE IF NOT EXISTS public.frt_dispatch_waves'), 'Wave dispatch table required');
+  assert.ok(sql55.includes('rpc_rank_carriers_for_load') && sql55.includes('rpc_find_backhaul_loads') && sql55.includes('rpc_estimate_dynamic_freight_rate') && sql55.includes('rpc_dispatch_load_wave') && sql55.includes('rpc_claim_load_atomic'), 'All 5 v55 optimization RPCs required');
+
+  const store = new Map();
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder,
+    navigator: { onLine: true, vibrate: () => {} },
+    localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+    document: {
+      hidden: false, head: { appendChild: () => {} }, body: { appendChild: () => {} },
+      createElement: () => ({ id: '', textContent: '', setAttribute: () => {}, classList: { add: () => {}, remove: () => {} } }),
+      documentElement: { attrs: { 'data-theme': 'dark' }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } },
+      addEventListener: () => {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox; sandbox.globalThis = sandbox;
+  for (const fn of ['kora-core.js', 'kora-events.js', 'kora-escrow.js', 'kora-commerce.js', 'kora-freight.js', 'kora-freight-matcher.js', 'kora-freight-driver.js']) {
+    vm.runInNewContext(fs.readFileSync('./' + fn, 'utf8'), sandbox, { filename: fn });
+  }
+
+  const K = sandbox.Kora;
+  const F = sandbox.KoraFreight;
+  const M = sandbox.KoraFreightMatcher;
+
+  // 1. Outbound active trip: Addis Ababa (8.98, 38.76) -> Adama (8.54, 39.27) assigned to car_3pl_1 (7T FSR)
+  const outLoad = F.createFreightLoad({
+    pickupName: 'Addis Main', pickupLat: 8.98, pickupLng: 38.76,
+    dropoffName: 'Adama', dropLat: 8.54, dropLng: 39.27,
+    weightKg: 4500, vehicleReq: 'FSR', bookingMode: 'INSTANT'
+  }).load;
+  assert.equal(M.claimLoadAtomic(outLoad.id, 'car_3pl_1').ok, true);
+  assert.equal(F.dispatchLoadInTransit(outLoad.id).ok, true);
+
+  // 2. Return load from Adama -> Addis Ababa (should trigger Smart Backhaul Detection for car_3pl_1!)
+  const retLoad = F.createFreightLoad({
+    pickupName: 'Adama Industrial', pickupLat: 8.55, pickupLng: 39.26,
+    dropoffName: 'Addis Bole', dropLat: 8.99, dropLng: 38.78,
+    weightKg: 4000, vehicleReq: 'FSR', bookingMode: 'INSTANT'
+  }).load;
+
+  const backhauls = M.findBackhaulLoadsForTrip(outLoad);
+  assert.equal(backhauls.length, 1, 'Active driver heading to Adama must detect return load back to Addis');
+  assert.equal(backhauls[0].id, retLoad.id);
+  assert.ok(backhauls[0].backhaulScore >= 70);
+
+  // Ranked carriers for retLoad must flag car_3pl_1 as isBackhaul = true with highest Match Score!
+  const ranked = M.rankCarriersSmart(retLoad);
+  assert.ok(ranked.length >= 2);
+  assert.equal(ranked[0].id, 'car_3pl_1', 'Backhaul-matched carrier dropping off right in Adama must rank #1');
+  assert.equal(ranked[0].isBackhaul, true);
+  assert.ok(ranked[0].matchScore > ranked[1].matchScore);
+
+  // 3. Dynamic Fair Price Estimator reflects corridor supply/demand & road condition
+  const smoothQuote = M.estimateDynamicFairRate({ distanceKm: 95, weightKg: 5000, vehicleClass: 'FSR', roadCondition: 'SMOOTH' });
+  const heavyQuote = M.estimateDynamicFairRate({ distanceKm: 95, weightKg: 5000, vehicleClass: 'FSR', roadCondition: 'HEAVY' });
+  assert.ok(smoothQuote.suggestedRateEtb >= smoothQuote.minFairEtb && smoothQuote.suggestedRateEtb <= smoothQuote.maxFairEtb);
+  assert.ok(heavyQuote.suggestedRateEtb > smoothQuote.suggestedRateEtb, 'Heavy road condition must raise fair suggested rate');
+
+  // 4. Wave Dispatch Top-5 + Concurrency-Safe Atomic Claim (2nd driver rejected!)
+  const wave = M.dispatchLoadWave(retLoad.id, 1);
+  assert.equal(wave.ok, true);
+  assert.ok(wave.notifiedCount >= 1 && wave.notifiedCount <= 5);
+  assert.equal(wave.offers[0].carrierId, 'car_3pl_1');
+
+  const claim1 = M.claimLoadAtomic(retLoad.id, 'car_3pl_1', retLoad.stateVersion);
+  assert.equal(claim1.ok, true);
+  const claim2 = M.claimLoadAtomic(retLoad.id, 'car_mkt_1', 1);
+  assert.equal(claim2.ok, false);
+  assert.equal(claim2.error, 'LOAD_LOCKED_OR_TAKEN', 'Second concurrent driver must be blocked cleanly');
+});
+
+test('v56 Proactive Intelligence & Smart Retention: Predictive Restock, Credit Health Score, High-Intent Recovery & Anti-Spam Cap/Quiet/Backoff', () => {
+  const sql56 = fs.readFileSync('./supabase/migrations/20261226_v56_proactive_intelligence_retention.sql', 'utf8');
+  assert.ok(sql56.includes('CREATE OR REPLACE VIEW public.v_intel_predictive_restock'), 'Predictive Restock SQL view required');
+  assert.ok(sql56.includes('CREATE OR REPLACE VIEW public.v_intel_high_intent_recovery'), 'High-Intent Recovery SQL view required');
+  assert.ok(sql56.includes('fn_compute_credit_health') && sql56.includes('fn_is_quiet_hours_eat'), 'Credit Health & EAT Quiet Hours functions required');
+  assert.ok(sql56.includes('rpc_run_retention_sweep') && sql56.includes('rpc_record_insight_feedback') && sql56.includes('rpc_get_smart_insights'), 'All 3 v56 RPCs required');
+
+  const store = new Map();
+  const sandbox = {
+    console, Math, Date, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, TypeError, RangeError, Promise,
+    setTimeout, clearTimeout, setInterval, clearInterval, parseFloat, parseInt, isNaN, isFinite, encodeURIComponent,
+    Intl, TextEncoder,
+    navigator: { onLine: true, vibrate: () => {} },
+    localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+    document: {
+      hidden: false, head: { appendChild: () => {} }, body: { appendChild: () => {} },
+      createElement: () => ({ id: '', textContent: '', setAttribute: () => {}, classList: { add: () => {}, remove: () => {} } }),
+      documentElement: { attrs: { 'data-theme': 'dark' }, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; } },
+      addEventListener: () => {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => []
+    },
+    addEventListener: () => {}
+  };
+  sandbox.window = sandbox; sandbox.globalThis = sandbox;
+  for (const fn of ['kora-core.js', 'kora-intelligence.js']) {
+    vm.runInNewContext(fs.readFileSync('./' + fn, 'utf8'), sandbox, { filename: fn });
+  }
+
+  const K = sandbox.Kora;
+  const I = sandbox.KoraIntel;
+
+  // Fixed reference timestamps in EAT (UTC+3):
+  // 2026-12-26 14:00 EAT (11:00 UTC) -> Daytime (NOT quiet hours)
+  // 2026-12-26 22:30 EAT (19:30 UTC) -> Quiet Hours (9 PM - 7 AM EAT)
+  const dayMs = Date.parse('2026-12-26T11:00:00Z');
+  const nightMs = Date.parse('2026-12-26T19:30:00Z');
+
+  // 1. Predictive Restock: 40 units in stock burning ~10/day -> 4 days left -> CRITICAL!
+  const br = 'ዋና መጋዘን';
+  const it1 = K.state.inventory.find((x) => x.id === 'it_1');
+  it1.branchStock = { [br]: 40 };
+  K.state.warehouseLedger = [
+    { id: 'wl_burn_1', type: 'OUT', status: 'valid', branch: br, itemId: 'it_1', outQty: 70, date: '2026-12-25' }
+  ];
+  K.invalidateCaches();
+  const restocks = I.computePredictiveRestock(dayMs);
+  assert.ok(restocks.length >= 1, 'High burn item must trigger Predictive Restock');
+  assert.equal(restocks[0].urgency, 'CRITICAL');
+  assert.ok(restocks[0].daysLeft <= 6 && restocks[0].suggestedQty > 0);
+  assert.ok(restocks[0].titleAm.includes('ቀን ውስጥ ያልቃል'));
+
+  // 2. Smart Dube / Credit Health Score: On-time customer = LOW risk (+limit), Overdue customer = HIGH risk (cut limit)
+  K.state.creditLedger = [
+    { id: 'cr_good_1', docNo: 'INV-G1', party: 'አቶ ዳዊት', type: 'receivable', total: 60000, paid: 60000, dueDate: '2026-12-20', paidDate: '2026-12-18', status: 'paid' },
+    { id: 'cr_good_2', docNo: 'INV-G2', party: 'አቶ ዳዊት', type: 'receivable', total: 50000, paid: 50000, dueDate: '2026-12-25', paidDate: '2026-12-24', status: 'paid' },
+    { id: 'cr_bad_1',  docNo: 'INV-B1', party: 'ብሩክ ንግድ', type: 'receivable', total: 80000, paid: 10000, dueDate: '2026-12-01', status: 'open' }
+  ];
+  const credits = I.computeCreditHealthScores(dayMs);
+  const good = credits.find((x) => x.party === 'አቶ ዳዊት');
+  const bad = credits.find((x) => x.party === 'ብሩክ ንግድ');
+  assert.equal(good.riskTier, 'LOW');
+  assert.ok(good.healthScore >= 85 && good.suggestedLimitEtb >= 120000);
+  assert.equal(bad.riskTier, 'HIGH');
+  assert.ok(bad.healthScore < 50 && bad.suggestedLimitEtb < 80000);
+
+  // 3. High-Intent Recovery: Abandoned Cart + Unanswered RFQ
+  K.state.marketCart = [{ id: 'lst_1', title: 'Angle 40x40', qty: 10, basePrice: 1350 }];
+  K.state.mktRfqs = [{ id: 'rfq_1', rfqNo: 'RFQ-101', title: 'D-Pipe', baseQty: 20, targetPriceEtb: 900, status: 'OPEN', createdAt: dayMs - 5 * 3600000, expiresAt: dayMs + 24 * 3600000 }];
+  const recs = I.computeHighIntentRecovery(dayMs);
+  assert.equal(recs.length, 2, 'Must detect both abandoned cart and unanswered RFQ');
+
+  // 4. Anti-Spam & Fatigue Governance: Quiet Hours (9 PM - 7 AM EAT) + Daily Cap (<=3) + Adaptive Backoff
+  assert.equal(I.isQuietHours(nightMs), true, '22:30 EAT must be inside Quiet Hours');
+  assert.equal(I.isQuietHours(dayMs), false, '14:00 EAT must be outside Quiet Hours');
+  assert.equal(I.canDispatchProactive('RESTOCK', 'k_night', nightMs).reason, 'SUPPRESSED_QUIET');
+
+  // Daily Cap = 3 -> 1st, 2nd, 3rd succeed; 4th is blocked by SUPPRESSED_CAP!
+  assert.equal(I.recordProactiveDispatch({ insightKey: 'k1', category: 'RESTOCK' }, dayMs).ok, true);
+  assert.equal(I.recordProactiveDispatch({ insightKey: 'k2', category: 'CREDIT_HEALTH' }, dayMs).ok, true);
+  assert.equal(I.recordProactiveDispatch({ insightKey: 'k3', category: 'RECOVERY' }, dayMs).ok, true);
+  const cap4 = I.recordProactiveDispatch({ insightKey: 'k4', category: 'RESTOCK' }, dayMs);
+  assert.equal(cap4.ok, false);
+  assert.equal(cap4.reason, 'SUPPRESSED_CAP');
+
+  // Adaptive Backoff: 2 consecutive dismisses -> Level 1 (72h cooldown); ACTED resets to Level 0!
+  I.recordFeedback({ insightKey: 'k1', category: 'RECOVERY', action: 'DISMISSED' }, dayMs);
+  const fb2 = I.recordFeedback({ insightKey: 'k2', category: 'RECOVERY', action: 'DISMISSED' }, dayMs);
+  assert.equal(fb2.backoff.level, 1);
+  assert.equal(fb2.backoff.cooldownHrs, 72);
+  const fbAct = I.recordFeedback({ insightKey: 'k3', category: 'RECOVERY', action: 'ACTED' }, dayMs);
+  assert.equal(fbAct.backoff.level, 0, 'User acting on insight must reset backoff to 0');
+
+  // 5. Dashboard Smart Insights Card HTML renders cleanly (Privacy Blur aware, zero neon glow)
+  K.state.privacyBlur = true;
+  const cardHtml = I.renderSmartInsightsCardHtml();
+  assert.ok(cardHtml.includes('Smart Insights') && cardHtml.includes('priv-blur') && cardHtml.includes('ki-card'));
 });
